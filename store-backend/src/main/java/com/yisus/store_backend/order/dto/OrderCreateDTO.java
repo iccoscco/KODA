@@ -1,5 +1,7 @@
 package com.yisus.store_backend.order.dto;
 
+import com.yisus.store_backend.sunat.dto.ClientDocumentDTO;
+import com.yisus.store_backend.sunat.model.DocumentType;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
@@ -36,4 +38,14 @@ public class OrderCreateDTO {
      * si solo hay una, el backend puede inferirla.
      */
     private Long cashRegisterId;
+
+    /** Tipo de comprobante: RECIBO (por defecto, sin SUNAT), BOLETA o FACTURA. */
+    private DocumentType documentType;
+
+    /**
+     * Datos del cliente para el comprobante. Obligatorio (RUC) para facturas;
+     * opcional para boletas menores a S/ 700 y recibos.
+     */
+    @Valid
+    private ClientDocumentDTO client;
 }

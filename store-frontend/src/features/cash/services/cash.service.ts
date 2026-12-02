@@ -22,6 +22,14 @@ export const CashService = {
         return res.data;
     },
 
+    /** Nombre y series SUNAT de la caja. */
+    updateRegister: async (
+        id: number,
+        body: { name: string; serieBoleta: string; serieFactura: string; serieRecibo: string },
+    ): Promise<CashRegisterRow> => {
+        const res = await ApiService.put<CashRegisterRow>(`/cash/registers/${id}`, body);
+        return res.data;
+    },
     createRegister: async (name: string): Promise<CashRegisterRow> => {
         const res = await ApiService.post<CashRegisterRow>("/cash/registers", { name });
         return res.data;

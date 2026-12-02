@@ -74,3 +74,27 @@ springdoc:
 file:
   upload-dir: uploads
 
+# Facturación electrónica SUNAT (SOLO ambiente beta). El servicio sunat-service
+# (Greenter) es interno y lleva el certificado y las credenciales SOL de prueba.
+sunat:
+  enabled: ${SUNAT_ENABLED:true}
+  service-url: ${SUNAT_SERVICE_URL:http://localhost:9090}
+  service-token: ${SUNAT_SERVICE_TOKEN:dev-token-cambiar}
+  files-dir: ${SUNAT_FILES_DIR:sunat-files}
+  serie-recibo: ${SUNAT_SERIE_RECIBO:R001}
+  serie-boleta: ${SUNAT_SERIE_BOLETA:B001}
+  serie-factura: ${SUNAT_SERIE_FACTURA:F001}
+  start-number: ${SUNAT_START_NUMBER:1}
+  resumen-cron: ${SUNAT_RESUMEN_CRON:0 0 23 * * *}
+  poll-interval-ms: ${SUNAT_POLL_INTERVAL_MS:300000}
+  issuer-ruc: ${SUNAT_RUC:20000000001}
+  issuer-name: ${SUNAT_RAZON_SOCIAL:EMPRESA DE PRUEBA SAC}
+  issuer-address: ${SUNAT_DIRECCION:AV PRUEBA 123 - LIMA - LIMA - LIMA}
+  environment-label: ${SUNAT_ENVIRONMENT_LABEL:DOCUMENTO DE PRUEBA - AMBIENTE BETA SUNAT}
+
+# Buscador de DNI/RUC (PeruAPI). Sin key solo se busca en ventas anteriores.
+# La key va SOLO aquí (variable de entorno), nunca en el frontend.
+peruapi:
+  key: ${PERUAPI_KEY:}
+  base-url: ${PERUAPI_BASE_URL:https://peruapi.com/api}
+  timeout-seconds: ${PERUAPI_TIMEOUT_SECONDS:15}

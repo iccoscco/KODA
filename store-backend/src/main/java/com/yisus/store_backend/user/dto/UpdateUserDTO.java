@@ -24,4 +24,7 @@ public class UpdateUserDTO {
     
     @Schema(description = "User role ID", example = "1")
     private Long roleId;
+
+    @Schema(description = "Nueva sede (solo el superadmin puede cambiarla)", example = "1")
+    private Long sedeId;
 }

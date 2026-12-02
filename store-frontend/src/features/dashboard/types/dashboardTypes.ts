@@ -19,9 +19,8 @@ export interface RegisterSalesItem {
 }
 
 export interface LowStockAlert {
-    variantId: number;
+    productId: number;
     productName: string;
-    variantDescription: string;
     stock: number;
     minStock: number;
     sku: string | null;

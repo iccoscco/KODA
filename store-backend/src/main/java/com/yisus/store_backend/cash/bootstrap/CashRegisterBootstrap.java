@@ -24,12 +24,14 @@ public class CashRegisterBootstrap implements ApplicationRunner {
 
     private final CashRegisterRepository cashRegisterRepository;
     private final CashOpeningRepository cashOpeningRepository;
+    private final com.yisus.store_backend.sede.repository.SedeRepository sedeRepository;
 
     @Override
     @Transactional
     public void run(ApplicationArguments args) {
         if (cashRegisterRepository.count() == 0) {
             cashRegisterRepository.save(CashRegister.builder()
+                    .sede(sedeRepository.findFirstByOrderByIdAsc().orElse(null))
                     .name("Caja principal")
                     .balance(BigDecimal.ZERO)
                     .build());

@@ -45,4 +45,9 @@ public class ProductCreateDTO {
 
     @Min(value = 0, message = "Minimum stock cannot be negative")
     private Integer minStock = 0;
+
+    @Min(value = 0, message = "Stock cannot be negative")
+    private Integer stock = 0;
+
+    private String sku;
 }

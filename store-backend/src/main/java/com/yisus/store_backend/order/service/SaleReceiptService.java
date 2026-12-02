@@ -3,9 +3,8 @@ package com.yisus.store_backend.order.service;
 import com.lowagie.text.*;
 import com.lowagie.text.pdf.*;
 import com.yisus.store_backend.order.dto.OrderDTO;
-import com.yisus.store_backend.order.dto.OrderItemDTO;
-import com.yisus.store_backend.order.dto.PaymentDTO;
-import com.yisus.store_backend.order.dto.ShippingAddressDTO;
+import com.yisus.store_backend.order.service.receipt.ReceiptContent;
+import com.yisus.store_backend.order.service.receipt.ReceiptContentFactory;
 import com.yisus.store_backend.storeconfig.model.StoreConfig;
 import com.yisus.store_backend.storeconfig.service.StoreConfigService;
 import lombok.RequiredArgsConstructor;
@@ -13,16 +12,27 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
+import com.google.zxing.BarcodeFormat;
+import com.google.zxing.EncodeHintType;
+import com.google.zxing.common.BitMatrix;
+import com.google.zxing.qrcode.QRCodeWriter;
+
 import java.awt.Color;
+import java.awt.image.BufferedImage;
+import javax.imageio.ImageIO;
 import java.io.ByteArrayOutputStream;
 import java.math.BigDecimal;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
-import java.time.ZoneId;
-import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.Map;
 
+/**
+ * Impreso en PDF (ticket de 88 mm) con el formato de jyza: logo y emisor arriba, caja con el
+ * tipo de documento (nota de venta, boleta o factura) y su número, datos del cliente, ítems,
+ * totales con QR, monto en letras, forma de pago y pie. Todo en negro y negrita para térmica.
+ */
 @Service
 @RequiredArgsConstructor
 @Slf4j
@@ -30,392 +40,302 @@ public class SaleReceiptService {
 
     /** 88 mm en puntos: 88 × 72 / 25.4 ≈ 249.45 pt */
     private static final float PAGE_WIDTH = 88f * 72f / 25.4f;
-    private static final float MARGIN_H   = 8f;
-    private static final float MARGIN_V   = 10f;
+    private static final float MARGIN_H = 8f;
+    private static final float MARGIN_V = 10f;
 
-    /** Logo arriba del recibo: ancho/alto máx. en pt (ticket 88 mm; mantiene proporción). */
-    private static final float LOGO_MAX_W_PT = 200f;
-    private static final float LOGO_MAX_H_PT   = 72f;
+    private static final float LOGO_MAX_W_PT = 62f;
+    private static final float LOGO_MAX_H_PT = 62f;
+    private static final float QR_SIZE_PT = 64f;
 
-    private static final DateTimeFormatter FMT_EMISION = DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm");
-    private static final DateTimeFormatter FMT_IMP_FECHA = DateTimeFormatter.ofPattern("dd/MM/yyyy");
-    private static final DateTimeFormatter FMT_IMP_HORA  = DateTimeFormatter.ofPattern("HH:mm:ss");
+    private static final DateTimeFormatter FMT_FECHA = DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm");
 
-    /** Zona horaria para fecha/hora de impresión del recibo (Perú). */
-    private static final ZoneId ZONE_IMPRESION = ZoneId.of("America/Lima");
-
-    /** Raíz de subidas (misma propiedad que al guardar el logo en {@code StoreConfigServiceImpl}). */
     @Value("${file.upload-dir:uploads}")
     private String fileUploadDir;
 
     private final StoreConfigService storeConfigService;
+    private final ReceiptContentFactory contentFactory;
 
     public byte[] generateReceipt(OrderDTO order) {
+        ReceiptContent content = contentFactory.build(order);
         StoreConfig cfg = storeConfigService.getRawConfig();
-        ZonedDateTime impresoEn = ZonedDateTime.now(ZONE_IMPRESION);
+        // Solo la nota de venta lleva el logo de la tienda: boleta/factura llevan el emisor de SUNAT.
+        Image logo = content.electronic() ? null : tryLoadStoreLogo(cfg.getLogoUrl());
 
-        int itemCount    = order.getOrderItems() != null ? order.getOrderItems().size() : 0;
-        int paymentCount = order.getPayments()   != null ? order.getPayments().size()   : 0;
-
-        // Dirección: solo se parte por salto de línea (Enter en config), no por comas.
-        // Estimación de líneas visuales (ticket ~32 caracteres por línea a ~8.5 pt) para la altura de página.
-        int addressVisualLines = countStoreAddressVisualLines(cfg.getStoreAddress());
-        ShippingAddressDTO shipForHeight = order.getShippingAddress();
-        int buyerLines = 1;
-        if (shipForHeight != null) {
-            buyerLines = 0;
-            if (shipForHeight.getFullName() != null && !shipForHeight.getFullName().isBlank()) {
-                buyerLines++;
-            }
-            if (shipForHeight.getPhone() != null && !shipForHeight.getPhone().isBlank()) {
-                buyerLines++;
-            }
-            if (shipForHeight.getAddress() != null && !shipForHeight.getAddress().isBlank()) {
-                buyerLines++;
-            }
-            if (shipForHeight.getCity() != null && !shipForHeight.getCity().isBlank()) {
-                buyerLines++;
-            }
-            if (buyerLines == 0) {
-                buyerLines = 1;
-            }
-        }
-        Image logoImage = tryLoadStoreLogo(cfg.getLogoUrl());
-        float logoExtra = logoImage != null ? LOGO_MAX_H_PT + 18f : 0f;
-
-        // Una sola página: altura ≥ contenido (fuentes más grandes → más alto por fila).
-        float pageHeight = 440f + addressVisualLines * 15f + buyerLines * 14f
-                + (itemCount * 48f) + Math.max(paymentCount, 1) * 32f + 175f + logoExtra;
-
-        try (ByteArrayOutputStream baos = new ByteArrayOutputStream()) {
-            Rectangle pageSize = new Rectangle(PAGE_WIDTH, pageHeight);
-            Document  document = new Document(pageSize, MARGIN_H, MARGIN_H, MARGIN_V, MARGIN_V);
-            PdfWriter.getInstance(document, baos);
-            document.open();
-
-            float cw = PAGE_WIDTH - (2 * MARGIN_H);
-
-            // Ticket88 mm: NOTA DE VENTA + dirección tienda comparten fDocType (negrita, tamaño intermedio-alto).
-            Font fStoreLegal = FontFactory.getFont(FontFactory.HELVETICA_BOLD,   11f);
-            Font fDocType    = FontFactory.getFont(FontFactory.HELVETICA_BOLD,   10.5f);
-            Font fDocNum     = FontFactory.getFont(FontFactory.HELVETICA_BOLD,   12f);
-            Font fBold       = FontFactory.getFont(FontFactory.HELVETICA_BOLD,    10.2f);
-            Font fNormal     = FontFactory.getFont(FontFactory.HELVETICA,        9.8f);
-            Font fSmall      = FontFactory.getFont(FontFactory.HELVETICA,        9.4f);
-            Font fItalic     = FontFactory.getFont(FontFactory.HELVETICA_OBLIQUE, 9.6f);
-            Font fTotal      = FontFactory.getFont(FontFactory.HELVETICA_BOLD,   10.5f);
-
-            // ── Cabecera: logo (si existe) + nombre de la empresa ───────────
-            String storeName = (cfg.getStoreName() != null && !cfg.getStoreName().isBlank())
-                    ? cfg.getStoreName().trim()
-                    : "Mi tienda";
-            if (logoImage != null) {
-                logoImage.scaleToFit(LOGO_MAX_W_PT, LOGO_MAX_H_PT);
-                logoImage.setAlignment(Element.ALIGN_CENTER);
-                document.add(logoImage);
-                addSpacer(document, fSmall);
-            }
-            addCentered(document, storeName, fStoreLegal, 2f);
-
-            if (cfg.getStoreAddress() != null && !cfg.getStoreAddress().isBlank()) {
-                for (String line : cfg.getStoreAddress().split("\\R")) {
-                    String trimmed = line.trim();
-                    if (!trimmed.isEmpty()) {
-                        // Misma fuente que "NOTA DE VENTA" (negrita 10.5 pt).
-                        addCentered(document, trimmed, fDocType, 1f);
-                    }
-                }
-            }
-
-            if (cfg.getStoreRuc() != null && !cfg.getStoreRuc().isBlank()) {
-                addCentered(document, "RUC: " + cfg.getStoreRuc().trim(), fNormal, 4f);
-            }
-
-            addLine(document, cw);
-            addSpacer(document, fSmall);
-
-            addCentered(document, "NOTA DE VENTA", fDocType, 2f);
-            addCentered(document, String.format("Nº %06d", order.getId()), fDocNum, 3f);
-
-            if (order.getCreatedAt() != null) {
-                addCentered(document, "Fecha de emisión: " + order.getCreatedAt().format(FMT_EMISION), fSmall, 3f);
-            }
-
-            ShippingAddressDTO ship = order.getShippingAddress();
-            if (ship != null) {
-                String dest = buildDestinoLine(ship);
-                if (dest != null) {
-                    Paragraph d = new Paragraph("Destino: " + dest, fSmall);
-                    d.setAlignment(Element.ALIGN_LEFT);
-                    d.setSpacingAfter(2f);
-                    document.add(d);
-                }
-            }
-
-            addLine(document, cw);
-            addSpacer(document, fSmall);
-
-            // ── Cliente ───────────────────────────────────────────────────────
-            document.add(new Paragraph("CLIENTE / DATOS DEL COMPRADOR", fBold));
-            addSpacer(document, fSmall);
-            if (ship != null) {
-                if (ship.getFullName() != null && !ship.getFullName().isBlank()) {
-                    document.add(new Paragraph("Nombre: " + ship.getFullName().trim(), fNormal));
-                }
-                if (ship.getPhone() != null && !ship.getPhone().isBlank()) {
-                    document.add(new Paragraph("Tel.: " + ship.getPhone().trim(), fNormal));
-                }
-                if (ship.getAddress() != null && !ship.getAddress().isBlank()) {
-                    document.add(new Paragraph("Dirección: " + ship.getAddress().trim(), fNormal));
-                }
-                if (ship.getCity() != null && !ship.getCity().isBlank()) {
-                    document.add(new Paragraph("Ciudad: " + ship.getCity().trim(), fNormal));
-                }
-            } else {
-                document.add(new Paragraph("Nombre: —", fNormal));
-            }
-
-            addSpacer(document, fSmall);
-            addLine(document, cw);
-            addSpacer(document, fSmall);
-
-            // Ítems: columna central ancha para "DESCRIPCIÓN" en una línea; CANT/P.UNIT/TOTAL algo más estrechas.
-            // Valores sin "S/." en celdas; el pie aclara TOTAL (S/).
-            PdfPTable itemTable = new PdfPTable(new float[]{0.92f, 2.28f, 1.02f, 1.02f});
-            itemTable.setTotalWidth(cw);
-            itemTable.setLockedWidth(true);
-
-            float cellPad = 2.5f;
-            addCell(itemTable, "CANT",        fBold, Element.ALIGN_CENTER, new Color(235, 235, 235), cellPad);
-            addCell(itemTable, "DESCRIPCIÓN", fBold, Element.ALIGN_CENTER, new Color(235, 235, 235), cellPad);
-            addCell(itemTable, "P. UNIT",     fBold, Element.ALIGN_CENTER, new Color(235, 235, 235), cellPad);
-            addCell(itemTable, "TOTAL",       fBold, Element.ALIGN_CENTER, new Color(235, 235, 235), cellPad);
-
-            if (order.getOrderItems() != null) {
-                for (OrderItemDTO item : order.getOrderItems()) {
-                    String desc = item.getProductName() != null ? item.getProductName() : "—";
-                    if (item.getColorName() != null && !item.getColorName().isBlank()) {
-                        desc += " - " + item.getColorName();
-                    }
-                    if (item.getSizeName() != null && !item.getSizeName().isBlank()) {
-                        desc += " T:" + item.getSizeName();
-                    }
-
-                    addCell(itemTable, String.valueOf(item.getQuantity()), fNormal, Element.ALIGN_CENTER, null, cellPad);
-                    addCell(itemTable, desc, fNormal, Element.ALIGN_LEFT, null, cellPad);
-                    addCell(itemTable, amountPlain(item.getUnitPrice()), fNormal, Element.ALIGN_RIGHT, null, cellPad);
-                    addCell(itemTable, amountPlain(item.getTotalPrice()), fNormal, Element.ALIGN_RIGHT, null, cellPad);
-                }
-            }
-            document.add(itemTable);
-
-            addSpacer(document, fSmall);
-            addLine(document, cw);
-            addSpacer(document, fSmall);
-
-            // ── Total documento ─────────────────────────────────────────────
-            Paragraph totalP = new Paragraph();
-            totalP.setAlignment(Element.ALIGN_RIGHT);
-            totalP.add(new Chunk("TOTAL (S/): ", fBold));
-            totalP.add(new Chunk(totalStr(order.getTotal()), fTotal));
-            totalP.setSpacingAfter(6f);
-            document.add(totalP);
-
-            // ── Pagos (híbridos: una fila por método) ───────────────────────
-            document.add(new Paragraph("FORMAS DE PAGO", fBold));
-            addSpacer(document, fSmall);
-
-            PdfPTable payTable = new PdfPTable(new float[]{2.0f, 1.5f});
-            payTable.setTotalWidth(cw);
-            payTable.setLockedWidth(true);
-
-            float payPad = 2.5f;
-            addCell(payTable, "TIPO",  fBold, Element.ALIGN_CENTER, new Color(235, 235, 235), payPad);
-            addCell(payTable, "MONTO", fBold, Element.ALIGN_CENTER, new Color(235, 235, 235), payPad);
-
-            if (order.getPayments() != null && !order.getPayments().isEmpty()) {
-                for (PaymentDTO payment : order.getPayments()) {
-                    addCell(payTable, translateMethod(payment.getMethod().name()), fNormal, Element.ALIGN_LEFT, null, payPad);
-                    addCell(payTable, amountPlain(payment.getAmount()), fNormal, Element.ALIGN_RIGHT, null, payPad);
-                }
-            } else {
-                addCell(payTable, "—", fNormal, Element.ALIGN_LEFT, null, payPad);
-                addCell(payTable, "—", fNormal, Element.ALIGN_RIGHT, null, payPad);
-            }
-            document.add(payTable);
-
-            addSpacer(document, fSmall);
-            addLine(document, cw);
-            addSpacer(document, fSmall);
-
-            // Usu. reg. | fechas: Phrase en ambas (Paragraph desalineaba la 1ª línea) + paddingTop fino en izquierda
-            String registrar = (order.getUserName() != null && !order.getUserName().isBlank())
-                    ? order.getUserName().trim()
-                    : "—";
-            String fecHor = "Fec. imp.: " + impresoEn.format(FMT_IMP_FECHA)
-                    + "\nHor. imp.: " + impresoEn.format(FMT_IMP_HORA);
-
-            PdfPTable metaBlock = new PdfPTable(new float[]{1.15f, 1f});
-            metaBlock.setTotalWidth(cw);
-            metaBlock.setLockedWidth(true);
-            metaBlock.setSpacingBefore(0f);
-            metaBlock.setSpacingAfter(0f);
-
-            Phrase leftPh = new Phrase("Usu. reg.: " + registrar, fNormal);
-            PdfPCell userCell = new PdfPCell(leftPh);
-            userCell.setBorder(Rectangle.NO_BORDER);
-            userCell.setPaddingTop(2.35f);
-            userCell.setPaddingBottom(1.5f);
-            userCell.setPaddingLeft(0f);
-            userCell.setPaddingRight(4f);
-            userCell.setHorizontalAlignment(Element.ALIGN_LEFT);
-            userCell.setVerticalAlignment(Element.ALIGN_TOP);
-            metaBlock.addCell(userCell);
-
-            Phrase rightPh = new Phrase(fecHor, fNormal);
-            PdfPCell fechaHoraCell = new PdfPCell(rightPh);
-            fechaHoraCell.setBorder(Rectangle.NO_BORDER);
-            fechaHoraCell.setPaddingTop(1.5f);
-            fechaHoraCell.setPaddingBottom(1.5f);
-            fechaHoraCell.setPaddingLeft(0f);
-            fechaHoraCell.setPaddingRight(0f);
-            fechaHoraCell.setHorizontalAlignment(Element.ALIGN_LEFT);
-            fechaHoraCell.setVerticalAlignment(Element.ALIGN_TOP);
-            metaBlock.addCell(fechaHoraCell);
-
-            document.add(metaBlock);
-
-            addSpacer(document, fSmall);
-            addLine(document, cw);
-            addSpacer(document, fSmall);
-
-            Paragraph thanks = new Paragraph("Gracias por su preferencia", fItalic);
-            thanks.setAlignment(Element.ALIGN_CENTER);
-            thanks.setSpacingAfter(2f);
-            document.add(thanks);
-
-            document.close();
-            return baos.toByteArray();
-
+        try {
+            // Primera pasada en una hoja muy alta solo para medir; la segunda usa el alto exacto
+            // para que el ticket no tenga espacio en blanco al final.
+            float tall = 6000f;
+            float[] endY = new float[1];
+            render(content, logo, tall, endY);
+            float exact = tall - endY[0] + MARGIN_V + 18f;
+            return render(content, logo, exact, null);
         } catch (Exception e) {
             throw new RuntimeException("Error generando el recibo PDF", e);
         }
     }
 
-    /** ~Caracteres por línea en dirección (ticket 88 mm, fuente ~10.5 pt negrita). */
-    private static final int STORE_ADDRESS_CHARS_PER_LINE = 27;
+    private byte[] render(ReceiptContent c, Image logo, float pageHeight, float[] endYOut) throws Exception {
+        try (ByteArrayOutputStream baos = new ByteArrayOutputStream()) {
+            Document doc = new Document(new Rectangle(PAGE_WIDTH, pageHeight), MARGIN_H, MARGIN_H, MARGIN_V, MARGIN_V);
+            PdfWriter writer = PdfWriter.getInstance(doc, baos);
+            doc.open();
+            float cw = PAGE_WIDTH - 2 * MARGIN_H;
 
-    /**
-     * Cuenta líneas lógicas de la dirección de tienda para reservar altura en el PDF.
-     * Solo separadores {@code \n} / {@code \r\n}; las comas no cortan. Cada bloque puede ocupar varias líneas al ajustar texto.
-     */
-    private static int countStoreAddressVisualLines(String storeAddress) {
-        if (storeAddress == null || storeAddress.isBlank()) {
-            return 0;
-        }
-        int total = 0;
-        for (String line : storeAddress.split("\\R")) {
-            String t = line.trim();
-            if (t.isEmpty()) {
-                continue;
+            Font fCompany = font(10.5f);
+            Font fSub = font(8f);
+            Font fDoc = font(10f);
+            Font fText = font(8.8f);
+            Font fHdr = font(8f);
+            Font fSmall = font(7.6f);
+
+            // ── Encabezado: logo a la izquierda, datos del emisor a la derecha ──
+            PdfPTable header = table(cw, logo != null ? new float[]{0.34f, 0.66f} : new float[]{1f});
+            if (logo != null) {
+                Image l = Image.getInstance(logo);
+                l.scaleToFit(LOGO_MAX_W_PT, LOGO_MAX_H_PT);
+                PdfPCell lc = new PdfPCell(l, false);
+                noBorder(lc);
+                lc.setPaddingRight(4f);
+                lc.setVerticalAlignment(Element.ALIGN_MIDDLE);
+                header.addCell(lc);
             }
-            total += Math.max(1, (int) Math.ceil(t.length() / (double) STORE_ADDRESS_CHARS_PER_LINE));
+            Paragraph issuer = new Paragraph();
+            issuer.setLeading(0f, 1.15f);
+            issuer.add(new Chunk(c.issuerName().toUpperCase(), fCompany));
+            if (c.issuerRuc() != null) issuer.add(new Chunk("\nR.U.C. : " + c.issuerRuc(), fSub));
+            for (String line : c.issuerAddressLines()) {
+                issuer.add(new Chunk("\n" + line.toUpperCase(), fSub));
+            }
+            PdfPCell ic = new PdfPCell();
+            ic.addElement(issuer);
+            noBorder(ic);
+            ic.setVerticalAlignment(Element.ALIGN_MIDDLE);
+            if (logo == null) ic.setHorizontalAlignment(Element.ALIGN_CENTER);
+            if (logo == null) issuer.setAlignment(Element.ALIGN_CENTER);
+            header.addCell(ic);
+            doc.add(header);
+            space(doc, 3f);
+
+            // ── Caja del documento (bordes redondeados): título + número ──
+            PdfPTable box = table(cw, new float[]{1f});
+            Paragraph boxText = new Paragraph();
+            boxText.setAlignment(Element.ALIGN_CENTER);
+            boxText.setLeading(0f, 1.2f);
+            boxText.add(new Chunk(c.title(), fDoc));
+            boxText.add(new Chunk("\nNº " + c.number(), fDoc));
+            PdfPCell bc = new PdfPCell();
+            bc.addElement(boxText);
+            bc.setBorder(Rectangle.NO_BORDER);
+            bc.setPadding(4f);
+            bc.setCellEvent(new RoundedBorder());
+            box.addCell(bc);
+            doc.add(box);
+            space(doc, 4f);
+
+            // ── Datos del cliente ──
+            Paragraph client = new Paragraph();
+            client.setLeading(0f, 1.3f);
+            client.add(new Chunk("Cliente : " + c.clientName(), fText));
+            if (c.clientDocLabel() != null) {
+                client.add(new Chunk("\n" + c.clientDocLabel() + " : " + c.clientDocNumber(), fText));
+            }
+            client.add(new Chunk("\nFecha : " + c.issuedAt().format(FMT_FECHA) + "   Moneda : SOLES", fText));
+            if (c.attendedBy() != null) {
+                client.add(new Chunk("\nAtendido por : " + c.attendedBy(), fText));
+            }
+            doc.add(client);
+            space(doc, 4f);
+
+            // ── Ítems (solo líneas arriba y abajo) ──
+            PdfPTable items = table(cw, new float[]{0.14f, 0.44f, 0.20f, 0.22f});
+            headerCell(items, "CANT.", fHdr, Element.ALIGN_LEFT);
+            headerCell(items, "PRODUCTO", fHdr, Element.ALIGN_CENTER);
+            headerCell(items, "P.U.", fHdr, Element.ALIGN_RIGHT);
+            headerCell(items, "TOTAL", fHdr, Element.ALIGN_RIGHT);
+            for (ReceiptContent.Item it : c.items()) {
+                bodyCell(items, it.quantity(), fText, Element.ALIGN_LEFT);
+                bodyCell(items, it.description(), fText, Element.ALIGN_LEFT);
+                bodyCell(items, money(it.unitPrice()), fText, Element.ALIGN_RIGHT);
+                bodyCell(items, money(it.total()), fText, Element.ALIGN_RIGHT);
+            }
+            doc.add(items);
+            PdfPTable closing = table(cw, new float[]{1f});
+            PdfPCell cl = new PdfPCell(new Phrase(" ", font(1f)));
+            cl.setBorder(Rectangle.TOP);
+            cl.setBorderWidthTop(0.8f);
+            cl.setPadding(0f);
+            cl.setFixedHeight(2f);
+            closing.addCell(cl);
+            doc.add(closing);
+            space(doc, 3f);
+
+            // ── Totales + QR ──
+            Image qr = c.qrData() != null ? qrImage(c.qrData()) : null;
+            PdfPTable totalsWrap = table(cw, qr != null ? new float[]{0.28f, 0.72f} : new float[]{1f});
+            if (qr != null) {
+                PdfPCell qc = new PdfPCell(qr, false);
+                noBorder(qc);
+                qc.setVerticalAlignment(Element.ALIGN_MIDDLE);
+                qc.setPaddingRight(3f);
+                totalsWrap.addCell(qc);
+            }
+            PdfPTable totals = table(qr != null ? cw * 0.72f : cw, new float[]{0.62f, 0.38f});
+            if (c.electronic()) {
+                totalRow(totals, "Venta Gravada", "S/ " + money(c.gravada()), fText);
+                totalRow(totals, "Total I.G.V.", "S/ " + money(c.igv()), fText);
+                totalRow(totals, "Total Precio de Venta", "S/ " + money(c.total()), fText);
+            } else {
+                totalRow(totals, "TOTAL", "S/ " + money(c.total()), fDoc);
+            }
+            PdfPCell tc = new PdfPCell(totals);
+            noBorder(tc);
+            tc.setPadding(0f);
+            tc.setVerticalAlignment(Element.ALIGN_MIDDLE);
+            totalsWrap.addCell(tc);
+            doc.add(totalsWrap);
+            space(doc, 3f);
+
+            // ── Monto en letras ──
+            PdfPTable son = table(cw, new float[]{1f});
+            PdfPCell sc = new PdfPCell(new Phrase("SON: " + c.totalEnLetras(), fSmall));
+            sc.setBorder(Rectangle.TOP | Rectangle.BOTTOM);
+            sc.setBorderWidth(0.8f);
+            sc.setHorizontalAlignment(Element.ALIGN_CENTER);
+            sc.setPadding(3f);
+            son.addCell(sc);
+            doc.add(son);
+            space(doc, 3f);
+
+            // ── Forma de pago ──
+            Paragraph fp = new Paragraph("Forma de Pago : Contado", fText);
+            fp.setSpacingAfter(1f);
+            doc.add(fp);
+            if (!c.payments().isEmpty()) {
+                PdfPTable pay = table(cw, new float[]{0.62f, 0.38f});
+                for (ReceiptContent.Payment p : c.payments()) {
+                    totalRow(pay, p.method(), "S/ " + money(p.amount()), fText);
+                }
+                doc.add(pay);
+            }
+            space(doc, 4f);
+
+            // ── Pie ──
+            boolean first = true;
+            for (String line : c.footerLines()) {
+                Paragraph f = new Paragraph(line, first ? font(8.4f) : fSmall);
+                f.setAlignment(Element.ALIGN_CENTER);
+                f.setLeading(0f, 1.2f);
+                doc.add(f);
+                first = false;
+            }
+
+            if (endYOut != null) {
+                endYOut[0] = writer.getVerticalPosition(false);
+            }
+            doc.close();
+            return baos.toByteArray();
         }
-        return total;
     }
 
-    private static String buildDestinoLine(ShippingAddressDTO ship) {
-        String city = ship.getCity() != null ? ship.getCity().trim() : "";
-        String addr = ship.getAddress() != null ? ship.getAddress().trim() : "";
-        if (city.isEmpty() && addr.isEmpty()) {
+    // ── Helpers de maquetación ──────────────────────────────────────────────
+
+    private static Font font(float size) {
+        return FontFactory.getFont(FontFactory.HELVETICA_BOLD, size, Font.BOLD, Color.BLACK);
+    }
+
+    private static PdfPTable table(float width, float[] widths) {
+        PdfPTable t = new PdfPTable(widths);
+        t.setTotalWidth(width);
+        t.setLockedWidth(true);
+        t.setHorizontalAlignment(Element.ALIGN_LEFT);
+        return t;
+    }
+
+    private static void noBorder(PdfPCell cell) {
+        cell.setBorder(Rectangle.NO_BORDER);
+        cell.setPadding(0f);
+    }
+
+    private static void space(Document doc, float pts) throws DocumentException {
+        Paragraph p = new Paragraph(" ", font(1f));
+        p.setLeading(pts);
+        doc.add(p);
+    }
+
+    private static void headerCell(PdfPTable t, String text, Font f, int align) {
+        PdfPCell c = new PdfPCell(new Phrase(text, f));
+        c.setBorder(Rectangle.TOP | Rectangle.BOTTOM);
+        c.setBorderWidth(0.8f);
+        c.setHorizontalAlignment(align);
+        c.setVerticalAlignment(Element.ALIGN_BOTTOM);
+        c.setPaddingTop(2f);
+        c.setPaddingBottom(2f);
+        c.setPaddingLeft(0f);
+        c.setPaddingRight(0f);
+        t.addCell(c);
+    }
+
+    private static void bodyCell(PdfPTable t, String text, Font f, int align) {
+        PdfPCell c = new PdfPCell(new Phrase(text, f));
+        c.setBorder(Rectangle.NO_BORDER);
+        c.setHorizontalAlignment(align);
+        c.setVerticalAlignment(Element.ALIGN_TOP);
+        c.setPaddingTop(1.5f);
+        c.setPaddingBottom(1f);
+        c.setPaddingLeft(0f);
+        c.setPaddingRight(0f);
+        t.addCell(c);
+    }
+
+    private static void totalRow(PdfPTable t, String label, String value, Font f) {
+        bodyCell(t, label, f, Element.ALIGN_LEFT);
+        bodyCell(t, ": " + value, f, Element.ALIGN_RIGHT);
+    }
+
+    private static String money(BigDecimal v) {
+        return v == null ? "0.00" : String.format("%.2f", v);
+    }
+
+    /** QR de SUNAT. Si no se puede generar, el impreso sale sin QR en vez de fallar. */
+    private Image qrImage(String data) {
+        try {
+            int px = 240;
+            BitMatrix matrix = new QRCodeWriter().encode(data, BarcodeFormat.QR_CODE, px, px,
+                    Map.of(EncodeHintType.MARGIN, 1, EncodeHintType.CHARACTER_SET, "UTF-8"));
+            BufferedImage bitmap = new BufferedImage(px, px, BufferedImage.TYPE_INT_RGB);
+            for (int x = 0; x < px; x++) {
+                for (int y = 0; y < px; y++) {
+                    bitmap.setRGB(x, y, matrix.get(x, y) ? 0x000000 : 0xFFFFFF);
+                }
+            }
+            ByteArrayOutputStream png = new ByteArrayOutputStream();
+            ImageIO.write(bitmap, "PNG", png);
+            Image img = Image.getInstance(png.toByteArray());
+            img.scaleToFit(QR_SIZE_PT, QR_SIZE_PT);
+            return img;
+        } catch (Exception e) {
+            log.warn("No se pudo generar el QR del comprobante: {}", e.getMessage());
             return null;
         }
-        if (!city.isEmpty() && !addr.isEmpty()) {
-            return city + " — " + addr;
+    }
+
+    /** Borde redondeado de la caja del documento. */
+    private static final class RoundedBorder implements PdfPCellEvent {
+        @Override
+        public void cellLayout(PdfPCell cell, Rectangle r, PdfContentByte[] canvases) {
+            PdfContentByte cb = canvases[PdfPTable.LINECANVAS];
+            cb.saveState();
+            cb.setColorStroke(Color.BLACK);
+            cb.setLineWidth(0.9f);
+            cb.roundRectangle(r.getLeft() + 0.5f, r.getBottom() + 0.5f, r.getWidth() - 1f, r.getHeight() - 1f, 8f);
+            cb.stroke();
+            cb.restoreState();
         }
-        return city.isEmpty() ? addr : city;
-    }
-
-    private void addCentered(Document doc, String text, Font font, float spacingAfter) throws DocumentException {
-        Paragraph p = new Paragraph(text, font);
-        p.setAlignment(Element.ALIGN_CENTER);
-        p.setSpacingAfter(spacingAfter);
-        doc.add(p);
-    }
-
-    private void addSpacer(Document doc, Font font) throws DocumentException {
-        Paragraph p = new Paragraph(" ", font);
-        p.setSpacingBefore(0f);
-        p.setSpacingAfter(0f);
-        doc.add(p);
-    }
-
-    /**
-     * Línea horizontal con el mismo ancho útil que las tablas ({@code cw}), para que no quede más corta que el contenido.
-     * {@link LineSeparator} con % no coincide siempre con {@link PdfPTable#setTotalWidth(float)}.
-     */
-    private void addLine(Document doc, float cw) throws DocumentException {
-        PdfPTable lineTable = new PdfPTable(1);
-        lineTable.setTotalWidth(cw);
-        lineTable.setLockedWidth(true);
-        lineTable.setHorizontalAlignment(Element.ALIGN_LEFT);
-        PdfPCell cell = new PdfPCell(new Phrase(""));
-        cell.setBorder(Rectangle.BOTTOM);
-        cell.setBorderWidthBottom(0.5f);
-        cell.setBorderColorBottom(Color.GRAY);
-        cell.setBorderWidthTop(0f);
-        cell.setBorderWidthLeft(0f);
-        cell.setBorderWidthRight(0f);
-        cell.setPadding(0f);
-        cell.setFixedHeight(5f);
-        lineTable.addCell(cell);
-        doc.add(lineTable);
-    }
-
-    private void addCell(PdfPTable table, String text, Font font, int hAlign, Color bg, float padding) {
-        PdfPCell cell = new PdfPCell(new Phrase(text, font));
-        cell.setHorizontalAlignment(hAlign);
-        cell.setVerticalAlignment(Element.ALIGN_MIDDLE);
-        cell.setPadding(padding);
-        cell.setBorderColor(new Color(160, 160, 160));
-        cell.setBorderWidth(0.35f);
-        if (bg != null) {
-            cell.setBackgroundColor(bg);
-        }
-        table.addCell(cell);
-    }
-
-    /** Monto sin prefijo (columnas P. UNIT, TOTAL ítems, MONTO pagos); el documento indica soles en TOTAL (S/). */
-    private String amountPlain(BigDecimal value) {
-        if (value == null) {
-            return "—";
-        }
-        return String.format("%.2f", value);
-    }
-
-    private String totalStr(BigDecimal value) {
-        if (value == null) {
-            return "0.00";
-        }
-        return String.format("%.2f", value);
-    }
-
-    private String translateMethod(String method) {
-        return switch (method) {
-            case "CASH"     -> "Efectivo";
-            case "YAPE"     -> "Yape";
-            case "PLIN"     -> "Plin";
-            case "TRANSFER" -> "Transferencia";
-            case "CARD"     -> "Tarjeta";
-            default         -> method;
-        };
     }
 
     /**
      * Logo desde disco. Solo rutas bajo {@code /uploads/...} relativas a {@link #fileUploadDir}.
      * SVG u otros no soportados por iText/OpenPDF se omiten.
-     * <p>Impresoras térmicas son monocromo: logos muy claros (dorado, líneas finas) pueden verse en
-     * pantalla pero salir en blanco al imprimir; conviene PNG negro sobre fondo blanco o alto contraste.
      */
     private Image tryLoadStoreLogo(String logoUrl) {
         if (logoUrl == null || logoUrl.isBlank()) {
@@ -429,21 +349,11 @@ public class SaleReceiptService {
             String insideUploads = trimmed.substring("/uploads/".length());
             Path uploadRoot = Paths.get(fileUploadDir).toAbsolutePath().normalize();
             Path path = uploadRoot.resolve(insideUploads).normalize();
-            if (!path.startsWith(uploadRoot)) {
-                log.warn("Ruta de logo fuera del directorio de uploads: {}", path);
+            if (!path.startsWith(uploadRoot) || !Files.isRegularFile(path)) {
+                log.warn("Logo no disponible para el recibo: {}", path);
                 return null;
             }
-            if (!Files.exists(path) || !Files.isRegularFile(path)) {
-                log.warn(
-                        "Logo no encontrado para recibo: {} (upload-dir={}, user.dir={})",
-                        path,
-                        uploadRoot,
-                        System.getProperty("user.dir")
-                );
-                return null;
-            }
-            byte[] data = Files.readAllBytes(path);
-            return Image.getInstance(data);
+            return Image.getInstance(Files.readAllBytes(path));
         } catch (Exception e) {
             log.warn("No se pudo cargar el logo en el recibo: {}", e.getMessage());
             return null;

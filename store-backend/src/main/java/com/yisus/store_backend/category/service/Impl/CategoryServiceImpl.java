@@ -7,7 +7,6 @@ import com.yisus.store_backend.category.model.Category;
 import com.yisus.store_backend.category.repository.CategoryRepository;
 import com.yisus.store_backend.category.service.CategoryService;
 import com.yisus.store_backend.product.repository.ProductRepository;
-import com.yisus.store_backend.product.repository.ProductVariantRepository;
 import com.yisus.store_backend.common.exception.DuplicateResourceException;
 import com.yisus.store_backend.common.exception.ResourceNotFoundException;
 import org.springframework.transaction.annotation.Transactional;
@@ -28,7 +27,7 @@ import java.util.Map;
 public class CategoryServiceImpl implements CategoryService {
     private final CategoryRepository categoryRepository;
     private final ProductRepository productRepository;
-    private final ProductVariantRepository productVariantRepository;
+    private final com.yisus.store_backend.sede.context.SedeContext sedeContext;
 
     @Override
     @Transactional
@@ -50,10 +49,11 @@ public class CategoryServiceImpl implements CategoryService {
             categoryRepository.save(existing);
             categoryRepository.flush();
             log.info("Category '{}' reactivated and updated successfully", existing.getName());
-            return convertToDTO(existing, 0L, 0L, 0L);
+            return convertToDTO(existing, 0L, 0L);
         }
 
         Category category = Category.builder()
+                .sede(sedeContext.requireSede())
                 .name(request.getName())
                 .description(request.getDescription())
                 .isActive(true)
@@ -61,7 +61,7 @@ public class CategoryServiceImpl implements CategoryService {
         categoryRepository.save(category);
         categoryRepository.flush();
         log.info("Category '{}' created successfully", request.getName());
-        return convertToDTO(category, 0L, 0L, 0L);
+        return convertToDTO(category, 0L, 0L);
     }
 
     @Override
@@ -87,8 +87,7 @@ public class CategoryServiceImpl implements CategoryService {
         return convertToDTO(
                 refreshed,
                 productRepository.countByCategory_IdAndIsActiveTrue(catId),
-                productVariantRepository.countByProductCategoryId(catId),
-                productVariantRepository.sumStockByProductCategoryId(catId));
+                productRepository.sumStockByCategoryId(catId));
     }
 
     @Override
@@ -128,8 +127,7 @@ public class CategoryServiceImpl implements CategoryService {
         return convertToDTO(
                 category,
                 productRepository.countByCategory_IdAndIsActiveTrue(catId),
-                productVariantRepository.countByProductCategoryId(catId),
-                productVariantRepository.sumStockByProductCategoryId(catId));
+                productRepository.sumStockByCategoryId(catId));
     }
 
     @Override
@@ -139,30 +137,26 @@ public class CategoryServiceImpl implements CategoryService {
             List<Category> categories = categoryRepository.findAllByIsActiveTrue();
             List<Long> ids = categories.stream().map(Category::getId).toList();
             Map<Long, Long> productCounts = productCountsByCategoryIds(ids);
-            Map<Long, VariantTotals> variantTotals = variantTotalsByCategoryIds(ids);
+            Map<Long, Long> stockTotals = stockTotalsByCategoryIds(ids);
             return categories.stream()
                     .map(c -> {
-                        VariantTotals vt = variantTotals.getOrDefault(c.getId(), VariantTotals.ZERO);
                         return convertToDTO(
                                 c,
                                 productCounts.getOrDefault(c.getId(), 0L),
-                                vt.variantCount(),
-                                vt.totalStock());
+                                stockTotals.getOrDefault(c.getId(), 0L));
                     })
                     .toList();
         }
         List<Category> categories = categoryRepository.findBySearch(search);
         List<Long> ids = categories.stream().map(Category::getId).toList();
         Map<Long, Long> productCounts = productCountsByCategoryIds(ids);
-        Map<Long, VariantTotals> variantTotals = variantTotalsByCategoryIds(ids);
+        Map<Long, Long> stockTotals = stockTotalsByCategoryIds(ids);
         return categories.stream()
                 .map(c -> {
-                    VariantTotals vt = variantTotals.getOrDefault(c.getId(), VariantTotals.ZERO);
                     return convertToDTO(
                             c,
                             productCounts.getOrDefault(c.getId(), 0L),
-                            vt.variantCount(),
-                            vt.totalStock());
+                            stockTotals.getOrDefault(c.getId(), 0L));
                 })
                 .toList();
     }
@@ -175,15 +169,13 @@ public class CategoryServiceImpl implements CategoryService {
                 : categoryRepository.findBySearch(search, pageable);
         List<Long> ids = page.getContent().stream().map(Category::getId).toList();
         Map<Long, Long> productCounts = productCountsByCategoryIds(ids);
-        Map<Long, VariantTotals> variantTotals = variantTotalsByCategoryIds(ids);
+        Map<Long, Long> stockTotals = stockTotalsByCategoryIds(ids);
         List<CategoryDTO> content = page.getContent().stream()
                 .map(c -> {
-                    VariantTotals vt = variantTotals.getOrDefault(c.getId(), VariantTotals.ZERO);
                     return convertToDTO(
                             c,
                             productCounts.getOrDefault(c.getId(), 0L),
-                            vt.variantCount(),
-                            vt.totalStock());
+                            stockTotals.getOrDefault(c.getId(), 0L));
                 })
                 .toList();
         return new PageImpl<>(content, pageable, page.getTotalElements());
@@ -200,36 +192,27 @@ public class CategoryServiceImpl implements CategoryService {
         return map;
     }
 
-    private Map<Long, VariantTotals> variantTotalsByCategoryIds(List<Long> categoryIds) {
+    private Map<Long, Long> stockTotalsByCategoryIds(List<Long> categoryIds) {
         if (categoryIds.isEmpty()) {
             return Map.of();
         }
-        Map<Long, VariantTotals> map = new HashMap<>();
-        for (Object[] row : productVariantRepository.variantAggregatesGroupedByCategoryIds(categoryIds)) {
-            map.put(
-                    (Long) row[0],
-                    new VariantTotals(
-                            ((Number) row[1]).longValue(),
-                            ((Number) row[2]).longValue()));
+        Map<Long, Long> map = new HashMap<>();
+        for (Object[] row : productRepository.stockGroupedByCategoryIds(categoryIds)) {
+            map.put((Long) row[0], ((Number) row[1]).longValue());
         }
         return map;
     }
 
-    private CategoryDTO convertToDTO(Category category, long productCount, long variantCount, long totalStock) {
+    private CategoryDTO convertToDTO(Category category, long productCount, long totalStock) {
         return CategoryDTO.builder()
                 .id(category.getId())
                 .name(category.getName())
                 .description(category.getDescription())
                 .isActive(category.getIsActive())
                 .productCount(productCount)
-                .variantCount(variantCount)
                 .totalStock(totalStock)
                 .createdAt(category.getCreatedAt())
                 .updatedAt(category.getUpdatedAt())
                 .build();
-    }
-
-    private record VariantTotals(long variantCount, long totalStock) {
-        static final VariantTotals ZERO = new VariantTotals(0L, 0L);
     }
 }

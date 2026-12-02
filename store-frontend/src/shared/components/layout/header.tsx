@@ -30,6 +30,7 @@ import DoneAllRoundedIcon from "@mui/icons-material/DoneAllRounded";
 import DoneRoundedIcon from "@mui/icons-material/DoneRounded";
 import ThemeToggle from "@/shared/components/themeToggle";
 import UserMenu from "./userMenu";
+import SedeSelector from "@/features/sedes/components/SedeSelector";
 import { DRAWER_WIDTH, DRAWER_WIDTH_COLLAPSED, HEADER_HEIGHT } from "./constants";
 import { useStoreConfigStore } from "@/store/storeConfig.store";
 import { useNotificationsStore } from "@/store/notifications.store";
@@ -212,6 +213,7 @@ export default function Header({ onMenuClick, onToggleSidebar, collapsed }: Head
 
                 {/* Acciones */}
                 <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
+                    <SedeSelector />
                     {canNotifications && (
                     <Tooltip title="Notificaciones">
                         <IconButton ref={bellRef} onClick={handleBellClick}>

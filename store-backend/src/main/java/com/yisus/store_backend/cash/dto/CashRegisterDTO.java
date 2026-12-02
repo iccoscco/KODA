@@ -16,5 +16,8 @@ public class CashRegisterDTO {
     private Long id;
     private String name;
     private BigDecimal balance;
+    private String serieBoleta;
+    private String serieFactura;
+    private String serieRecibo;
     private LocalDateTime updatedAt;
 }

@@ -110,7 +110,6 @@ export default function ViewCategory({ open, categoryId, onClose }: Props) {
                         <Row label="Nombre" value={displayText(category, "name")} />
                         <Row label="Descripción" value={displayText(category, "description")} />
                         <Row label="Productos" value={String(category.productCount ?? 0)} />
-                        <Row label="Variantes" value={String(category.variantCount ?? 0)} />
                         <Row label="Stock total" value={String(category.totalStock ?? 0)} />
                         <Row label="Estado" value={category.isActive ? "Activo" : "Inactivo"} />
                         <Row label="Creado" value={fmtDateTime(category.createdAt)} />

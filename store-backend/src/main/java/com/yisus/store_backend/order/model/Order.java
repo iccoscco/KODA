@@ -1,5 +1,6 @@
 package com.yisus.store_backend.order.model;
 
+import org.hibernate.annotations.Filter;
 import com.yisus.store_backend.cash.model.CashRegister;
 import com.yisus.store_backend.user.model.User;
 import jakarta.persistence.*;
@@ -24,10 +25,17 @@ import java.util.List;
 @NoArgsConstructor
 @AllArgsConstructor
 @EqualsAndHashCode(exclude = {"shippingAddress", "orderItems", "payments"})
+@Filter(name = com.yisus.store_backend.sede.model.Sede.FILTER, condition = "(:sedeId = -1 OR sede_id = :sedeId)")
 public class Order {
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
+
+    /** Sede a la que pertenece. */
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "sede_id")
+    private com.yisus.store_backend.sede.model.Sede sede;
+
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "user_id", nullable = false)

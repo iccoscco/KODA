@@ -25,20 +25,21 @@ import CloseRoundedIcon from "@mui/icons-material/CloseRounded";
 import AddRoundedIcon from "@mui/icons-material/AddRounded";
 import DeleteOutlineRoundedIcon from "@mui/icons-material/DeleteOutlineRounded";
 import PointOfSaleRoundedIcon from "@mui/icons-material/PointOfSaleRounded";
+import SearchRoundedIcon from "@mui/icons-material/SearchRounded";
+import { ClientLookupService } from "../../services/clientLookup.service";
 import { ApiService } from "@/shared/services/api.service";
 import { useAuthStore, type AuthState } from "@/store/auth.store";
 import { useHasPermission } from "@/shared/hooks/usePermission";
 import { PERMISSIONS } from "@/shared/config/permissions";
 import { Product } from "@/features/products/types/productsTypes";
-import { ProductsVariant } from "@/features/products/types/productsVariantTypes";
-import type { CreateSale as CreateSalePayload, PaymentMethod } from "../../types/salesTypes";
+import type { CreateSale as CreateSalePayload, DocumentType, PaymentMethod } from "../../types/salesTypes";
 import { useCreateSale } from "../../hooks/saleHooks";
 import { CashService } from "../../services/cash.service";
 import { NotificationService } from "@/features/notifications/services/notification.service";
 import { useNotificationsStore } from "@/store/notifications.store";
-import { effectiveVariantSalePrice, effectiveVariantPurchasePrice } from "../../utils/effectivePrice";
-import { SaleVariantPicker, SaleVariantImages, variantLabel } from "./VariantCarousel";
-import { ImageLightbox } from "@/features/products/components/variantImageUi";
+import { effectiveSalePrice, effectivePurchasePrice } from "../../utils/effectivePrice";
+import { SaleProductInfo, SaleProductImages } from "./ProductSaleInfo";
+import { ImageLightbox } from "@/features/products/components/productImageUi";
 import { getStoredCashRegisterId } from "@/shared/config/posCashRegister";
 import {
     adminFormDialogActionsSx,
@@ -104,18 +105,30 @@ function parseQty(input: string): number {
     return Number.isFinite(n) ? n : 0;
 }
 
-interface VariantOption {
+/** Documentos de identidad del cliente (catálogo 06 SUNAT). */
+type ClientDocType = "1" | "4" | "7" | "6";
+
+const DOC_RULES: Record<ClientDocType, {
+    label: string; regex: RegExp; max: number; numeric: boolean; lookup: boolean; error: string;
+}> = {
+    "1": { label: "DNI", regex: /^\d{8}$/, max: 8, numeric: true, lookup: true, error: "El DNI debe tener 8 dígitos" },
+    "4": { label: "Carnet de extranjería", regex: /^[A-Z0-9]{1,12}$/, max: 12, numeric: false, lookup: true, error: "Hasta 12 letras o números" },
+    "7": { label: "Pasaporte", regex: /^[A-Z0-9]{1,12}$/, max: 12, numeric: false, lookup: true, error: "Hasta 12 letras o números" },
+    "6": { label: "RUC", regex: /^\d{11}$/, max: 11, numeric: true, lookup: true, error: "El RUC debe tener 11 dígitos" },
+};
+
+/** Desde este monto SUNAT exige identificar al comprador (documento y nombre) en la boleta. */
+const BOLETA_ID_OBLIGATORIA = 700;
+
+interface ProductOption {
     id: string;
     product: Product;
-    variant: ProductsVariant;
-    variantIndex: number;
     label: string;
 }
 
 interface LineDraft {
     lineId: string;
     product: Product | null;
-    variantIndex: number;
     quantity: string;
     unitPrice: string; // precio unitario final; vacío = usar precio efectivo del producto
 }
@@ -124,11 +137,6 @@ interface PaymentLine {
     id: string;
     method: PaymentMethod;
     amount: string; // cadena editable; vacío solo si hay 1 línea (se usa orderTotal)
-}
-
-function activeVariants(product: Product | null): ProductsVariant[] {
-    if (!product?.variants?.length) return [];
-    return product.variants.filter((v) => v.isActive);
 }
 
 interface WarningLine {
@@ -165,35 +173,30 @@ export default function CreateSale({ open, onClose, onSuccess }: Props) {
     const [loadingProducts, setLoadingProducts] = useState(false);
     const [loadError, setLoadError] = useState<string | null>(null);
 
-    const variantOptions = useMemo(() => {
-        const list: VariantOption[] = [];
-        products.forEach((p) => {
-            const vars = activeVariants(p);
-            vars.forEach((v, index) => {
-                const parts = [];
-                if (v.colorName) parts.push(v.colorName);
-                if (v.sizeName) parts.push(v.sizeName);
-                const variantStr = parts.join(" / ");
-                const label = variantStr
-                    ? `${p.name} - ${variantStr}${v.sku ? ` (SKU: ${v.sku})` : ""}`
-                    : `${p.name}${v.sku ? ` (SKU: ${v.sku})` : ""}`;
-                list.push({
-                    id: `${p.id}-${v.id}-${index}`,
-                    product: p,
-                    variant: v,
-                    variantIndex: index,
-                    label,
-                });
-            });
-        });
-        return list;
-    }, [products]);
+    const productOptions = useMemo<ProductOption[]>(
+        () =>
+            products.map((p) => ({
+                id: String(p.id),
+                product: p,
+                label: `${p.name}${p.sku ? ` (SKU: ${p.sku})` : ""}`,
+            })),
+        [products],
+    );
 
     const [lines, setLines] = useState<LineDraft[]>(() => [
-        { lineId: newLineId(), product: null, variantIndex: 0, quantity: "", unitPrice: "" },
+        { lineId: newLineId(), product: null, quantity: "", unitPrice: "" },
     ]);
 
     const [fullName, setFullName] = useState("");
+    const [documentType, setDocumentType] = useState<DocumentType>("RECIBO");
+    const [clientDocNumber, setClientDocNumber] = useState("");
+    /** Tipo de documento en boletas (en facturas siempre RUC). */
+    const [clientDocType, setClientDocType] = useState<ClientDocType>("1");
+    /** Buscador de DNI/RUC (como jyza: automático solo local; con la lupa también PeruAPI). */
+    const [lookupLoading, setLookupLoading] = useState(false);
+    const [lookupMsg, setLookupMsg] = useState<{ text: string; tone: "info" | "warning" | "error" } | null>(null);
+    /** Nombre puesto por el buscador: si el cajero no lo cambió, se puede reemplazar en otra búsqueda. */
+    const autoNameRef = useRef<string | null>(null);
 
     const [paymentLines, setPaymentLines] = useState<PaymentLine[]>([
         { id: newLineId(), method: "CASH", amount: "" },
@@ -214,22 +217,10 @@ export default function CreateSale({ open, onClose, onSuccess }: Props) {
             maximumFractionDigits: 2,
         }).format(n);
 
-    const clampVariantIndex = (variantsCount: number, index: number) =>
-        variantsCount <= 0 ? 0 : Math.min(Math.max(0, index), variantsCount - 1);
-
-    /** Variante activa seleccionada de una línea (o null si no hay). */
-    const getVariantForLine = (line: LineDraft): ProductsVariant | null => {
-        if (!line.product) return null;
-        const vars = activeVariants(line.product);
-        if (vars.length === 0) return null;
-        const vi = clampVariantIndex(vars.length, line.variantIndex);
-        return vars[vi] ?? null;
-    };
-
     const computeUnitPriceForLine = (line: LineDraft): number => {
         if (!line.product) return 0;
         const priceTrim = line.unitPrice.trim();
-        if (!priceTrim) return round2(effectiveVariantSalePrice(line.product, getVariantForLine(line)));
+        if (!priceTrim) return round2(effectiveSalePrice(line.product));
         const p = parseMoney(priceTrim);
         if (!Number.isFinite(p) || p < 0) return 0;
         return round2(p);
@@ -245,8 +236,13 @@ export default function CreateSale({ open, onClose, onSuccess }: Props) {
         setConfirmOpen(false);
         setConfirmWarnings([]);
 
-        setLines([{ lineId: newLineId(), product: null, variantIndex: 0, quantity: "", unitPrice: "" }]);
+        setLines([{ lineId: newLineId(), product: null, quantity: "", unitPrice: "" }]);
         setFullName("");
+        setDocumentType("RECIBO");
+        setClientDocType("1");
+        setClientDocNumber("");
+        setLookupMsg(null);
+        autoNameRef.current = null;
         setPaymentLines([{ id: newLineId(), method: "CASH", amount: "" }]);
 
         let cancelled = false;
@@ -276,13 +272,6 @@ export default function CreateSale({ open, onClose, onSuccess }: Props) {
     const lineTotals = useMemo(() => {
         return lines.map((line) => {
             if (!line.product) return { unit: 0, line: 0 };
-            const vars = activeVariants(line.product);
-            if (vars.length === 0) return { unit: 0, line: 0 };
-
-            const vi = clampVariantIndex(vars.length, line.variantIndex);
-            const v = vars[vi];
-            if (!v) return { unit: 0, line: 0 };
-
             const unit = computeUnitPriceForLine(line);
             if (!Number.isFinite(unit) || unit <= 0) return { unit: 0, line: 0 };
 
@@ -302,51 +291,19 @@ export default function CreateSale({ open, onClose, onSuccess }: Props) {
         setLines((prev) => prev.map((l) => (l.lineId === lineId ? { ...l, ...patch } : l)));
     };
 
-    /** Unidades de esta variante ya contadas en otras líneas del mismo pedido. */
-    const stockReservedByOtherLines = (lineId: string, variant: ProductsVariant): number => {
+    /** Unidades de este producto ya contadas en otras líneas del mismo pedido. */
+    const stockReservedByOtherLines = (lineId: string, product: Product): number => {
         return lines.reduce((sum, line) => {
             if (line.lineId === lineId) return sum;
-            const selected = getVariantForLine(line);
-            if (!selected || selected.id !== variant.id) return sum;
+            if (!line.product || line.product.id !== product.id) return sum;
             const qty = parseQty(line.quantity);
             return sum + (qty > 0 ? qty : 0);
         }, 0);
     };
 
-    const availableStockForLine = (lineId: string, variant: ProductsVariant): number => {
-        const reservedByOthers = stockReservedByOtherLines(lineId, variant);
-        return Math.max(0, variant.stock - reservedByOthers);
-    };
-
-    const handleVariantChange = (line: LineDraft, idx: number) => {
-        if (!line.product) return;
-        const vars = activeVariants(line.product);
-        const vi = clampVariantIndex(vars.length, idx);
-        const nextVariant = vars[vi];
-        if (!nextVariant) return;
-
-        const maxAllowed = availableStockForLine(line.lineId, nextVariant);
-        if (maxAllowed <= 0) {
-            setErrors((prev) => ({
-                ...prev,
-                [`line_${lines.findIndex((l) => l.lineId === line.lineId)}_variant`]:
-                    "No hay stock disponible para esta variante en esta venta.",
-            }));
-            return;
-        }
-
-        const currentQty = parseQty(line.quantity);
-        const nextQty = currentQty > 0 ? Math.min(currentQty, maxAllowed) : 0;
-        // Al cambiar de variante re-pre-cargamos el precio unitario con el precio efectivo
-        // de la NUEVA variante (que puede diferir: p. ej. talla XXL cuesta más que S).
-        // Si el usuario ya había editado a mano el precio, también lo sobreescribimos para
-        // evitar vender la talla XXL al precio de la S por descuido.
-        const nextUnitPrice = String(round2(effectiveVariantSalePrice(line.product, nextVariant)));
-        setLine(line.lineId, {
-            variantIndex: vi,
-            quantity: nextQty > 0 ? String(nextQty) : "",
-            unitPrice: nextUnitPrice,
-        });
+    const availableStockForLine = (lineId: string, product: Product): number => {
+        const reservedByOthers = stockReservedByOtherLines(lineId, product);
+        return Math.max(0, (product.stock ?? 0) - reservedByOthers);
     };
 
     const getPriceWarning = (line: LineDraft): string | null => {
@@ -357,9 +314,8 @@ export default function CreateSale({ open, onClose, onSuccess }: Props) {
         const price = parseMoney(priceTrim);
         if (!Number.isFinite(price) || price < 0) return null;
 
-        const variant = getVariantForLine(line);
-        const salePrice = effectiveVariantSalePrice(line.product, variant);
-        const purchasePrice = effectiveVariantPurchasePrice(line.product, variant);
+        const salePrice = effectiveSalePrice(line.product);
+        const purchasePrice = effectivePurchasePrice(line.product);
 
         if (price === 0) {
             if (canSellAtZeroUnit) {
@@ -389,9 +345,8 @@ export default function CreateSale({ open, onClose, onSuccess }: Props) {
         const price = parseMoney(priceTrim);
         if (!Number.isFinite(price) || price < 0) return "Precio inválido";
 
-        const variant = getVariantForLine(line);
-        const salePrice = effectiveVariantSalePrice(line.product, variant);
-        const purchasePrice = effectiveVariantPurchasePrice(line.product, variant);
+        const salePrice = effectiveSalePrice(line.product);
+        const purchasePrice = effectivePurchasePrice(line.product);
 
         if (price === 0) {
             if (!canSellAtZeroUnit) {
@@ -417,7 +372,7 @@ export default function CreateSale({ open, onClose, onSuccess }: Props) {
     const addLine = () => {
         setLines((prev) => [
             ...prev,
-            { lineId: newLineId(), product: null, variantIndex: 0, quantity: "", unitPrice: "" },
+            { lineId: newLineId(), product: null, quantity: "", unitPrice: "" },
         ]);
     };
 
@@ -466,6 +421,47 @@ export default function CreateSale({ open, onClose, onSuccess }: Props) {
         updatePaymentLine(id, { amount: String(clamped) });
     };
 
+    /** En facturas el documento es siempre RUC. */
+    const effectiveDocType: ClientDocType = documentType === "FACTURA" ? "6" : clientDocType;
+    const boletaRequiereId = documentType === "BOLETA" && orderTotal >= BOLETA_ID_OBLIGATORIA;
+
+    /** Busca el DNI o RUC y completa el nombre / razón social. */
+    const lookupClient = async (numero: string, soloLocal: boolean) => {
+        const rule = DOC_RULES[effectiveDocType];
+        if (!rule.lookup) return;
+        if (!rule.regex.test(numero)) {
+            if (!soloLocal) setLookupMsg({ text: `${rule.error}.`, tone: "error" });
+            return;
+        }
+        setLookupLoading(true);
+        if (!soloLocal) setLookupMsg(null);
+        try {
+            // Primero clientes registrados de la sede; DNI/RUC además en PeruAPI.
+            const r = await ClientLookupService.buscar(effectiveDocType, numero, soloLocal);
+            if (r.ok && r.nombre) {
+                // No pisar un nombre que el cajero escribió a mano.
+                const current = fullName.trim();
+                if (!current || current === autoNameRef.current) {
+                    setFullName(r.nombre);
+                    autoNameRef.current = r.nombre;
+                }
+                const extra = (r.clienteId
+                    ? [r.telefono, r.email]
+                    : [r.direccion, r.estado && r.condicion ? `${r.estado} / ${r.condicion}` : null]
+                ).filter(Boolean).join(" · ");
+                setLookupMsg(r.message
+                    ? { text: r.message, tone: "warning" }
+                    : { text: (r.clienteId ? "Cliente registrado" : "Encontrado en PeruAPI") + (extra ? ` · ${extra}` : ""), tone: "info" });
+            } else if (!soloLocal) {
+                setLookupMsg({ text: r.message ?? "No se encontró. Escribe el nombre a mano.", tone: "warning" });
+            }
+        } catch {
+            if (!soloLocal) setLookupMsg({ text: "No se pudo consultar el documento. Escribe el nombre a mano.", tone: "error" });
+        } finally {
+            setLookupLoading(false);
+        }
+    };
+
     const validate = (): boolean => {
         const errs: FormErrors = {};
 
@@ -481,25 +477,12 @@ export default function CreateSale({ open, onClose, onSuccess }: Props) {
                 return;
             }
 
-            const vars = activeVariants(line.product);
-            if (vars.length === 0) {
-                errs[`${prefix}_variant`] = "Este producto no tiene variantes disponibles";
-                return;
-            }
-
-            const vi = clampVariantIndex(vars.length, line.variantIndex);
-            const v = vars[vi];
-            if (!v) {
-                errs[`${prefix}_variant`] = "Variante inválida";
-                return;
-            }
-
             const qty = parseInt(line.quantity, 10);
             if (!qty || qty < 1) {
                 errs[`${prefix}_qty`] = "Cantidad mínima 1";
                 return;
             }
-            const maxForThisLine = availableStockForLine(line.lineId, v);
+            const maxForThisLine = availableStockForLine(line.lineId, line.product);
             if (qty > maxForThisLine) {
                 errs[`${prefix}_qty`] = `Stock disponible para este ítem: ${maxForThisLine}`;
                 return;
@@ -512,9 +495,8 @@ export default function CreateSale({ open, onClose, onSuccess }: Props) {
                     errs[`${prefix}_unitPrice`] = "Precio inválido";
                     return;
                 }
-                const variant = getVariantForLine(line);
-                const salePrice = effectiveVariantSalePrice(line.product, variant);
-                const purchasePrice = effectiveVariantPurchasePrice(line.product, variant);
+                const salePrice = effectiveSalePrice(line.product);
+                const purchasePrice = effectivePurchasePrice(line.product);
                 if (price === 0) {
                     if (!canSellAtZeroUnit) {
                         errs[`${prefix}_unitPrice`] =
@@ -533,6 +515,22 @@ export default function CreateSale({ open, onClose, onSuccess }: Props) {
                 }
             }
         });
+
+        const docNumber = clientDocNumber.trim();
+        if (documentType === "FACTURA") {
+            if (!/^\d{11}$/.test(docNumber)) errs.clientDoc = "La factura requiere un RUC de 11 dígitos";
+            if (!fullName.trim()) errs.fullName = "La factura requiere la razón social";
+        } else if (documentType === "RECIBO") {
+            const rule = DOC_RULES[clientDocType];
+            if (docNumber && !rule.regex.test(docNumber)) errs.clientDoc = rule.error;
+        } else if (documentType === "BOLETA") {
+            const rule = DOC_RULES[clientDocType];
+            if (docNumber && !rule.regex.test(docNumber)) errs.clientDoc = rule.error;
+            if (boletaRequiereId) {
+                if (!docNumber) errs.clientDoc = `Desde S/ ${BOLETA_ID_OBLIGATORIA}.00 la boleta requiere el documento del cliente`;
+                if (!fullName.trim()) errs.fullName = `Desde S/ ${BOLETA_ID_OBLIGATORIA}.00 la boleta requiere el nombre del cliente`;
+            }
+        }
 
         if (orderTotal < 0) {
             errs.total = "El total no puede ser negativo";
@@ -566,14 +564,10 @@ export default function CreateSale({ open, onClose, onSuccess }: Props) {
         const warnings: WarningLine[] = [];
         const orderItems = lines.map((line, i) => {
             const product = line.product!;
-            const vars = activeVariants(product);
-            const vi = clampVariantIndex(vars.length, line.variantIndex);
-            const v = vars[vi]!;
-
             const qty = parseInt(line.quantity, 10);
 
-            const base = effectiveVariantSalePrice(product, v);
-            const effectivePurchase = effectiveVariantPurchasePrice(product, v);
+            const base = effectiveSalePrice(product);
+            const effectivePurchase = effectivePurchasePrice(product);
             const priceTrim = line.unitPrice.trim();
             const enteredPrice = priceTrim ? parseMoney(priceTrim) : null;
             const customUnitPrice =
@@ -601,7 +595,7 @@ export default function CreateSale({ open, onClose, onSuccess }: Props) {
             }
 
             return {
-                productVariantId: v.id,
+                productId: product.id,
                 quantity: qty,
                 ...(customUnitPrice != null ? { customUnitPrice } : {}),
             };
@@ -620,6 +614,13 @@ export default function CreateSale({ open, onClose, onSuccess }: Props) {
             userId,
             orderItems,
             shippingAddress: { fullName: fullName.trim() || "Público General" },
+            documentType,
+            client: {
+                docType: documentType === "FACTURA" ? "6"
+                    : clientDocNumber.trim() ? clientDocType : "0",
+                docNumber: clientDocNumber.trim(),
+                name: fullName.trim(),
+            },
             payments,
             ...(cashRegisterId != null ? { cashRegisterId } : {}),
         };
@@ -671,7 +672,7 @@ export default function CreateSale({ open, onClose, onSuccess }: Props) {
         onClose();
     };
 
-    const variantCardBg =
+    const lineCardBg =
         theme.palette.mode === "dark"
             ? alpha(theme.palette.common.white, 0.04)
             : alpha(theme.palette.common.black, 0.03);
@@ -797,9 +798,6 @@ export default function CreateSale({ open, onClose, onSuccess }: Props) {
 
                     {lines.map((line, i) => {
                         const errKey = `line_${i}`;
-                        const vars = activeVariants(line.product);
-                        const variantCount = vars.length;
-                        const variantIdx = clampVariantIndex(variantCount, line.variantIndex);
                         const priceError = getPriceErrorRealtime(line);
                         const priceWarning = getPriceWarning(line);
 
@@ -812,7 +810,7 @@ export default function CreateSale({ open, onClose, onSuccess }: Props) {
                                     border: "1px solid",
                                     borderColor: "divider",
                                     borderRadius: 2,
-                                    bgcolor: variantCardBg,
+                                    bgcolor: lineCardBg,
                                 }}
                             >
                                 <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "center", mb: 2 }}>
@@ -836,28 +834,24 @@ export default function CreateSale({ open, onClose, onSuccess }: Props) {
                                 >
                                     <Stack spacing={2} sx={{ minWidth: 0, order: { xs: 2, md: 1 } }}>
                                         <Autocomplete
-                                            options={variantOptions}
-                                            value={(() => {
-                                                if (!line.product) return null;
-                                                const vars = activeVariants(line.product);
-                                                const vi = clampVariantIndex(vars.length, line.variantIndex);
-                                                const activeV = vars[vi];
-                                                if (!activeV) return null;
-                                                return variantOptions.find((o) => o.product.id === line.product?.id && o.variant.id === activeV.id) ?? null;
-                                            })()}
+                                            options={productOptions}
+                                            value={
+                                                line.product
+                                                    ? productOptions.find((o) => o.product.id === line.product?.id) ?? null
+                                                    : null
+                                            }
+                                            isOptionEqualToValue={(o, v) => o.id === v.id}
                                             onChange={(_, opt) => {
                                                 if (!opt) {
                                                     setLine(line.lineId, {
                                                         product: null,
-                                                        variantIndex: 0,
                                                         unitPrice: "",
                                                     });
                                                     return;
                                                 }
                                                 setLine(line.lineId, {
                                                     product: opt.product,
-                                                    variantIndex: opt.variantIndex,
-                                                    unitPrice: String(round2(effectiveVariantSalePrice(opt.product, opt.variant))),
+                                                    unitPrice: String(round2(effectiveSalePrice(opt.product))),
                                                 });
                                             }}
                                             getOptionLabel={(opt) => opt.label}
@@ -871,8 +865,8 @@ export default function CreateSale({ open, onClose, onSuccess }: Props) {
                                             renderInput={(params) => (
                                                 <TextField
                                                     {...params}
-                                                    label="Buscar variante o SKU"
-                                                    placeholder="Escribe producto, talla, color o SKU…"
+                                                    label="Buscar producto o SKU"
+                                                    placeholder="Escribe el nombre o el SKU del producto…"
                                                     size="small"
                                                     error={!!errors[`${errKey}_product`]}
                                                     helperText={errors[`${errKey}_product`]}
@@ -882,28 +876,11 @@ export default function CreateSale({ open, onClose, onSuccess }: Props) {
 
                                         {line.product && (
                                             <>
-                                                {variantCount > 1 && (
-                                                    <Typography variant="subtitle2" fontWeight={600} color="text.secondary">
-                                                        Variante{" "}
-                                                        <Typography component="span" variant="caption" fontWeight={400}>
-                                                            (color · talla)
-                                                        </Typography>
-                                                    </Typography>
-                                                )}
-                                                <SaleVariantPicker
+                                                <SaleProductInfo
                                                     product={line.product}
-                                                    variants={vars}
-                                                    activeIndex={variantIdx}
-                                                    onIndexChange={(idx) => handleVariantChange(line, idx)}
                                                     formatCurrency={formatCurrency}
                                                     unitPriceOverride={lineTotals[i]?.unit}
                                                 />
-
-                                                {errors[`${errKey}_variant`] && (
-                                                    <FormHelperText error sx={{ mt: 0 }}>
-                                                        {errors[`${errKey}_variant`]}
-                                                    </FormHelperText>
-                                                )}
 
                                                 <Stack spacing={2} sx={{ width: "100%" }}>
                                                     <Box sx={{ width: "100%" }}>
@@ -921,10 +898,7 @@ export default function CreateSale({ open, onClose, onSuccess }: Props) {
                                                                 }
                                                                 if (!/^\d+$/.test(raw)) return;
 
-                                                                const selectedVariant = vars[variantIdx];
-                                                                const maxAllowed = selectedVariant
-                                                                    ? availableStockForLine(line.lineId, selectedVariant)
-                                                                    : 0;
+                                                                const maxAllowed = availableStockForLine(line.lineId, line.product!);
                                                                 const parsed = parseInt(raw, 10);
                                                                 const safe = Math.max(0, parsed);
                                                                 const capped = maxAllowed > 0 ? Math.min(safe, maxAllowed) : 0;
@@ -936,24 +910,23 @@ export default function CreateSale({ open, onClose, onSuccess }: Props) {
                                                             disabled={submitting}
                                                         />
                                                         {(() => {
-                                                            const selectedVariant = vars[variantIdx];
-                                                            if (!selectedVariant) return null;
+                                                            const selectedProduct = line.product!;
                                                             const reservedElsewhere = stockReservedByOtherLines(
                                                                 line.lineId,
-                                                                selectedVariant,
+                                                                selectedProduct,
                                                             );
-                                                            const maxHere = availableStockForLine(line.lineId, selectedVariant);
-                                                            const total = selectedVariant.stock;
+                                                            const maxHere = availableStockForLine(line.lineId, selectedProduct);
+                                                            const total = selectedProduct.stock ?? 0;
 
                                                             let hint: string;
                                                             const stockBlockedElsewhere =
                                                                 total > 0 && maxHere <= 0 && reservedElsewhere > 0;
                                                             if (total <= 0) {
-                                                                hint = "Sin stock en almacén para esta variante.";
+                                                                hint = "Sin stock en almacén para este producto.";
                                                             } else if (stockBlockedElsewhere) {
                                                                 hint = `Las ${total} u. disponibles ya están repartidas en otra(s) línea(s) de esta venta (${reservedElsewhere} u.). No puedes sumar más aquí.`;
                                                             } else if (reservedElsewhere > 0) {
-                                                                hint = `En otras líneas llevas ${reservedElsewhere} u. de esta variante; en esta línea puedes indicar hasta ${maxHere} (stock en almacén: ${total}).`;
+                                                                hint = `En otras líneas llevas ${reservedElsewhere} u. de este producto; en esta línea puedes indicar hasta ${maxHere} (stock en almacén: ${total}).`;
                                                             } else {
                                                                 hint = `Máximo en esta línea: ${maxHere} u. (stock en almacén: ${total}).`;
                                                             }
@@ -1056,16 +1029,13 @@ export default function CreateSale({ open, onClose, onSuccess }: Props) {
                                         </Typography>
                                         <Typography variant="caption" color="text.secondary" sx={{ display: "block", mb: 1.5 }}>
                                             {line.product
-                                                ? "Vista grande de la variante elegida. Lupa para pantalla completa."
+                                                ? "Vista grande del producto elegido. Lupa para pantalla completa."
                                                 : "Aparece al elegir un producto."}
                                         </Typography>
                                         {line.product ? (
-                                            <SaleVariantImages
-                                                images={vars[variantIdx]?.images}
+                                            <SaleProductImages
+                                                images={line.product.images}
                                                 productName={line.product.name}
-                                                variantDescription={
-                                                    vars[variantIdx] ? variantLabel(vars[variantIdx]) : ""
-                                                }
                                                 onExpand={(src, alt) => setImageLightbox({ src, alt })}
                                             />
                                         ) : (
@@ -1120,17 +1090,129 @@ export default function CreateSale({ open, onClose, onSuccess }: Props) {
 
                     <Stack spacing={3}>
                         <Box>
-                            <SectionTitle>Cliente</SectionTitle>
-                            <TextField
-                                label="Nombre completo (Opcional)"
-                                placeholder="Público General"
-                                size="small"
-                                fullWidth
-                                value={fullName}
-                                onChange={(e) => setFullName(e.target.value)}
-                                helperText={errors.fullName ?? "Aparece en el comprobante. Dejar en blanco para registrar como 'Público General'."}
-                                disabled={submitting}
-                            />
+                            <SectionTitle>Comprobante y cliente</SectionTitle>
+                            <Stack spacing={2}>
+                                <TextField
+                                    select
+                                    label="Tipo de comprobante"
+                                    size="small"
+                                    fullWidth
+                                    value={documentType}
+                                    onChange={(e) => {
+                                        setDocumentType(e.target.value as DocumentType);
+                                        setClientDocType("1");
+                                        setClientDocNumber("");
+                                        setLookupMsg(null);
+                                    }}
+                                    helperText={
+                                        documentType === "RECIBO"
+                                            ? "Nota de venta interna: no se envía a SUNAT."
+                                            : documentType === "BOLETA"
+                                                ? "Se informa a SUNAT en el resumen diario (ambiente de pruebas)."
+                                                : "Se envía a SUNAT al registrar la venta (ambiente de pruebas)."
+                                    }
+                                    disabled={submitting}
+                                >
+                                    <MenuItem value="RECIBO">Recibo (sin SUNAT)</MenuItem>
+                                    <MenuItem value="BOLETA">Boleta de venta</MenuItem>
+                                    <MenuItem value="FACTURA">Factura</MenuItem>
+                                </TextField>
+
+                                {boletaRequiereId && (
+                                    <Alert severity="info" sx={{ py: 0 }}>
+                                        Boleta de S/ {BOLETA_ID_OBLIGATORIA}.00 o más: el documento y el nombre del cliente son obligatorios.
+                                    </Alert>
+                                )}
+
+                                {(
+                                    <Stack direction={{ xs: "column", sm: "row" }} spacing={2}>
+                                    {documentType !== "FACTURA" && (
+                                        <TextField
+                                            select
+                                            label="Documento"
+                                            size="small"
+                                            value={clientDocType}
+                                            onChange={(e) => {
+                                                setClientDocType(e.target.value as ClientDocType);
+                                                setClientDocNumber("");
+                                                setLookupMsg(null);
+                                            }}
+                                            sx={{ minWidth: { sm: 210 } }}
+                                            disabled={submitting}
+                                        >
+                                            <MenuItem value="1">DNI</MenuItem>
+                                            <MenuItem value="4">Carnet de extranjería</MenuItem>
+                                            <MenuItem value="7">Pasaporte</MenuItem>
+                                            <MenuItem value="6">RUC</MenuItem>
+                                        </TextField>
+                                    )}
+                                    <TextField
+                                        label={`${DOC_RULES[effectiveDocType].label} del cliente${documentType !== "FACTURA" && !boletaRequiereId ? " (opcional)" : ""}`}
+                                        size="small"
+                                        fullWidth
+                                        value={clientDocNumber}
+                                        onChange={(e) => {
+                                            const rule = DOC_RULES[effectiveDocType];
+                                            const value = (rule.numeric
+                                                ? e.target.value.replace(/\D/g, "")
+                                                : e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "")
+                                            ).slice(0, rule.max);
+                                            setClientDocNumber(value);
+                                            setLookupMsg(null);
+                                            // Al completar los dígitos: búsqueda automática solo en ventas anteriores.
+                                            if (rule.lookup && value.length === rule.max) void lookupClient(value, true);
+                                        }}
+                                        onKeyDown={(e) => {
+                                            if (e.key === "Enter") {
+                                                e.preventDefault();
+                                                void lookupClient(clientDocNumber, false);
+                                            }
+                                        }}
+                                        required={documentType === "FACTURA" || boletaRequiereId}
+                                        error={!!errors.clientDoc || lookupMsg?.tone === "error"}
+                                        helperText={errors.clientDoc ?? lookupMsg?.text ?? (documentType === "RECIBO"
+                                            ? "Opcional: con documento, la venta queda en el historial del cliente."
+                                            : effectiveDocType === "4" || effectiveDocType === "7"
+                                                ? "La lupa busca en clientes registrados; si es nuevo, escribe el nombre."
+                                                : "Usa la lupa (o Enter) para buscar el nombre.")}
+                                        FormHelperTextProps={{
+                                            sx: lookupMsg?.tone === "warning" && !errors.clientDoc ? { color: "warning.main" } : undefined,
+                                        }}
+                                        disabled={submitting}
+                                        slotProps={{
+                                            input: {
+                                                endAdornment: (
+                                                    <InputAdornment position="end">
+                                                        <IconButton
+                                                            size="small"
+                                                            edge="end"
+                                                            aria-label={`Buscar ${DOC_RULES[effectiveDocType].label}`}
+                                                            onClick={() => void lookupClient(clientDocNumber, false)}
+                                                            disabled={submitting || lookupLoading || !DOC_RULES[effectiveDocType].lookup}
+                                                        >
+                                                            {lookupLoading ? <CircularProgress size={18} /> : <SearchRoundedIcon fontSize="small" />}
+                                                        </IconButton>
+                                                    </InputAdornment>
+                                                ),
+                                            },
+                                        }}
+                                    />
+                                    </Stack>
+                                )}
+
+                                <TextField
+                                    label={documentType === "FACTURA" ? "Razón social" : boletaRequiereId ? "Nombre completo" : "Nombre completo (Opcional)"}
+                                    placeholder="Público General"
+                                    size="small"
+                                    fullWidth
+                                    value={fullName}
+                                    onChange={(e) => setFullName(e.target.value)}
+                                    required={documentType === "FACTURA" || boletaRequiereId}
+                                    error={!!errors.fullName}
+                                    helperText={errors.fullName ?? "Aparece en el comprobante. Dejar en blanco para registrar como 'Público General'."}
+                                    disabled={submitting}
+                                />
+                            </Stack>
                         </Box>
 
                         <Box>
@@ -1179,7 +1261,7 @@ export default function CreateSale({ open, onClose, onSuccess }: Props) {
                                             borderRadius: 2,
                                             border: "1px solid",
                                             borderColor: "divider",
-                                            bgcolor: variantCardBg,
+                                            bgcolor: lineCardBg,
                                         }}
                                     >
                                         <TextField

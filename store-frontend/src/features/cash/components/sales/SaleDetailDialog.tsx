@@ -26,6 +26,7 @@ import useMediaQuery from "@mui/material/useMediaQuery";
 import CloseRoundedIcon from "@mui/icons-material/CloseRounded";
 import { SaleService } from "../../services/sale.service";
 import { Sale, OrderStatus, PaymentMethod } from "../../types/salesTypes";
+import { COMPROBANTE_COLOR, COMPROBANTE_LABEL, DOC_LABEL } from "../../utils/comprobanteLabels";
 import { toMediaUrl } from "@/shared/utils/mediaUrl";
 import { formatDateTime } from "@/shared/utils/dateFormat";
 import {
@@ -162,6 +163,16 @@ export default function SaleDetailDialog({ open, sale, onClose }: Props) {
                     <Typography variant="body2" sx={{ minWidth: 0 }}>
                         <strong>Cliente:</strong> {o.shippingAddress?.fullName ?? "—"}
                     </Typography>
+                    {o.comprobante && (
+                        <Chip
+                            size="small"
+                            variant="outlined"
+                            color={COMPROBANTE_COLOR[o.comprobante.estado] ?? "default"}
+                            label={`${DOC_LABEL[o.comprobante.tipoDoc]} ${o.comprobante.numero} · ${COMPROBANTE_LABEL[o.comprobante.estado]}`}
+                            title={o.comprobante.descripcionSunat ?? undefined}
+                            sx={{ alignSelf: { xs: "flex-start", sm: "center" } }}
+                        />
+                    )}
                     <Chip
                         size="small"
                         label={STATUS_LABEL[o.status]}
@@ -196,7 +207,6 @@ export default function SaleDetailDialog({ open, sale, onClose }: Props) {
                             <TableRow>
                                 <TableCell width={72}>Imagen</TableCell>
                                 <TableCell>Producto</TableCell>
-                                <TableCell>Variante</TableCell>
                                 <TableCell align="right">Cant.</TableCell>
                                 <TableCell align="right">P. unit.</TableCell>
                                 <TableCell align="right">Subtotal</TableCell>
@@ -225,9 +235,6 @@ export default function SaleDetailDialog({ open, sale, onClose }: Props) {
                                         )}
                                     </TableCell>
                                     <TableCell>{it.productName}</TableCell>
-                                    <TableCell>
-                                        {(it.colorName ?? "—")} / {(it.sizeName ?? "—")}
-                                    </TableCell>
                                     <TableCell align="right">{it.quantity}</TableCell>
                                     <TableCell align="right">{formatCurrency(it.unitPrice)}</TableCell>
                                     <TableCell align="right">{formatCurrency(it.totalPrice)}</TableCell>
@@ -259,9 +266,6 @@ export default function SaleDetailDialog({ open, sale, onClose }: Props) {
                                     <Box sx={{ minWidth: 0, flex: 1 }}>
                                         <Typography variant="body2" fontWeight={700}>
                                             {it.productName}
-                                        </Typography>
-                                        <Typography variant="caption" color="text.secondary">
-                                            {(it.colorName ?? "—")} · {(it.sizeName ?? "—")}
                                         </Typography>
                                     </Box>
                                 </Box>

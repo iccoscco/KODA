@@ -14,8 +14,7 @@ import java.time.LocalDateTime;
 @AllArgsConstructor
 public class StockMovementDTO {
     private Long id;
-    private Long productVariantId;
-    private String variantLabel;
+    private Long productId;
     private Integer quantity;
     private String type; // INPUT, OUTPUT
     private String reason; // SALE, CANCELLED_SALE, MANUAL_ADD, MANUAL_SUBTRACT, STOCK_UPDATE

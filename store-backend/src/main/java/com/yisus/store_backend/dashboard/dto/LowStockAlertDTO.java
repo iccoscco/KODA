@@ -10,9 +10,8 @@ import lombok.NoArgsConstructor;
 @NoArgsConstructor
 @AllArgsConstructor
 public class LowStockAlertDTO {
-    private Long variantId;
+    private Long productId;
     private String productName;
-    private String variantDescription;
     private int stock;
     private int minStock;
     private String sku;

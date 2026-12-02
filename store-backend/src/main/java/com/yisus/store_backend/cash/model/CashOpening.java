@@ -1,5 +1,6 @@
 package com.yisus.store_backend.cash.model;
 
+import org.hibernate.annotations.Filter;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.FetchType;
@@ -24,6 +25,7 @@ import java.time.LocalDateTime;
 @Builder
 @NoArgsConstructor
 @AllArgsConstructor
+@Filter(name = com.yisus.store_backend.sede.model.Sede.FILTER, condition = "(:sedeId = -1 OR cash_register_id IN (SELECT r.id FROM cash_register r WHERE r.sede_id = :sedeId))")
 public class CashOpening {
 
     @Id

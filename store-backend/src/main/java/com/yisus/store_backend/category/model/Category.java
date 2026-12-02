@@ -1,5 +1,6 @@
 package com.yisus.store_backend.category.model;
 
+import org.hibernate.annotations.Filter;
 import jakarta.persistence.*;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -12,18 +13,25 @@ import org.hibernate.annotations.UpdateTimestamp;
 import java.time.LocalDateTime;
 
 @Entity
-@Table(name = "categories")
+@Table(name = "categories", uniqueConstraints = @UniqueConstraint(name = "ux_categories_sede_name", columnNames = {"sede_id", "name"}))
 @Data
 @Builder
 @NoArgsConstructor
 @AllArgsConstructor
 @Slf4j
+@Filter(name = com.yisus.store_backend.sede.model.Sede.FILTER, condition = "(:sedeId = -1 OR sede_id = :sedeId)")
 public class Category {
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    @Column(unique = true, nullable = false)
+    /** Sede a la que pertenece. */
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "sede_id")
+    private com.yisus.store_backend.sede.model.Sede sede;
+
+
+    @Column(nullable = false)
     private String name;
 
     @Column(name = "description")

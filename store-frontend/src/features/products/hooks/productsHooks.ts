@@ -1,13 +1,7 @@
 import { useState, useEffect, useCallback } from "react";
 import { ProductService } from "../services/products.service";
 import { Product, PaginatedResponse, Params, CreateProduct, UpdateProduct } from "../types/productsTypes";
-import { ColorService } from "../services/colors.service";
-import { SizeService } from "../services/sizes.service";
-import { Color, CreateColor } from "../types/colorsTypes";
-import { Size, CreateSize } from "../types/sizesTypes";
-import { ProductsVariantService } from "../services/productsVariant.service";
-import { ProductsVariantImageService } from "../services/productsVariantImage.service";
-import { CreateProductsVariant, ProductsVariant, UpdateProductsVariant } from "../types/productsVariantTypes";
+import { ProductImageService } from "../services/productsImage.service";
 import { CategoryService } from "@/features/categories/services/categories.service";
 import { Category } from "@/features/categories/types/categoriesTypes";
 
@@ -137,70 +131,6 @@ export function useDeleteProduct() {
     return { execute, loading, error };
 }
 
-// ─── useAllColors ──────────────────────────────────────────────────────────────
-
-export function useAllColors(enabled: boolean) {
-    const [data, setData]       = useState<Color[]>([]);
-    const [loading, setLoading] = useState(false);
-
-    useEffect(() => {
-        if (!enabled) return;
-        setLoading(true);
-        ColorService.getColors()
-            .then(setData)
-            .catch((err) => console.error("[useAllColors]", err))
-            .finally(() => setLoading(false));
-    }, [enabled]);
-
-    return { data, loading };
-}
-
-// ─── useCreateColor ────────────────────────────────────────────────────────────
-
-export function useCreateColor() {
-    const execute = useCallback(async (payload: CreateColor): Promise<Color | null> => {
-        try {
-            return await ColorService.createColor(payload);
-        } catch (err) {
-            console.error("[useCreateColor]", err);
-            return null;
-        }
-    }, []);
-    return { execute };
-}
-
-// ─── useAllSizes ───────────────────────────────────────────────────────────────
-
-export function useAllSizes(enabled: boolean) {
-    const [data, setData]       = useState<Size[]>([]);
-    const [loading, setLoading] = useState(false);
-
-    useEffect(() => {
-        if (!enabled) return;
-        setLoading(true);
-        SizeService.getSizes()
-            .then(setData)
-            .catch((err) => console.error("[useAllSizes]", err))
-            .finally(() => setLoading(false));
-    }, [enabled]);
-
-    return { data, loading };
-}
-
-// ─── useCreateSize ─────────────────────────────────────────────────────────────
-
-export function useCreateSize() {
-    const execute = useCallback(async (payload: CreateSize): Promise<Size | null> => {
-        try {
-            return await SizeService.createSize(payload);
-        } catch (err) {
-            console.error("[useCreateSize]", err);
-            return null;
-        }
-    }, []);
-    return { execute };
-}
-
 // ─── useAllCategoriesSelect ────────────────────────────────────────────────────
 
 export function useAllCategoriesSelect(enabled: boolean) {
@@ -219,71 +149,33 @@ export function useAllCategoriesSelect(enabled: boolean) {
     return { data, loading };
 }
 
-// ─── useCreateProductVariant ───────────────────────────────────────────────────
+// ─── useUploadProductImages ────────────────────────────────────────────────────
 
-export function useCreateProductVariant() {
-    const execute = useCallback(async (payload: CreateProductsVariant): Promise<ProductsVariant | null> => {
-        return await ProductsVariantService.createProductsVariant(payload);
-    }, []);
-    return { execute };
-}
-
-// ─── useUpdateProductVariant ───────────────────────────────────────────────────
-
-export function useUpdateProductVariant() {
-    const execute = useCallback(async (id: number, payload: UpdateProductsVariant): Promise<ProductsVariant | null> => {
+export function useUploadProductImages() {
+    const execute = useCallback(async (productId: number, files: File[]): Promise<boolean> => {
         try {
-            return await ProductsVariantService.updateProductsVariant(id, payload);
-        } catch (err) {
-            console.error("[useUpdateProductVariant]", err);
-            return null;
-        }
-    }, []);
-    return { execute };
-}
-
-// ─── useDeleteProductVariant ───────────────────────────────────────────────────
-
-export function useDeleteProductVariant() {
-    const execute = useCallback(async (id: number): Promise<boolean> => {
-        try {
-            await ProductsVariantService.deleteProductsVariant(id);
+            await ProductImageService.uploadImages(productId, files);
             return true;
         } catch (err) {
-            console.error("[useDeleteProductVariant]", err);
+            console.error("[useUploadProductImages]", err);
             return false;
         }
     }, []);
     return { execute };
 }
 
-// ─── useCreateProductVariantImage ─────────────────────────────────────────────
+// ─── useDeleteProductImage ─────────────────────────────────────────────────────
 
-export function useCreateProductVariantImage() {
-    const execute = useCallback(async (variantId: number, files: File[]): Promise<boolean> => {
-        try {
-            await ProductsVariantImageService.createProductsVariantImage(variantId, files);
-            return true;
-        } catch (err) {
-            console.error("[useCreateProductVariantImage]", err);
-            return false;
-        }
-    }, []);
-    return { execute };
-}
-
-// ─── useDeleteProductVariantImage ─────────────────────────────────────────────
-
-export function useDeleteProductVariantImage() {
+export function useDeleteProductImage() {
     const [loading, setLoading] = useState(false);
 
     const execute = useCallback(async (imageId: number): Promise<boolean> => {
         setLoading(true);
         try {
-            await ProductsVariantImageService.deleteProductsVariantImage(imageId);
+            await ProductImageService.deleteImage(imageId);
             return true;
         } catch (err) {
-            console.error("[useDeleteProductVariantImage]", err);
+            console.error("[useDeleteProductImage]", err);
             return false;
         } finally {
             setLoading(false);
@@ -293,18 +185,18 @@ export function useDeleteProductVariantImage() {
     return { execute, loading };
 }
 
-// ─── useSetMainProductVariantImage ─────────────────────────────────────────────
+// ─── useSetMainProductImage ────────────────────────────────────────────────────
 
-export function useSetMainProductVariantImage() {
+export function useSetMainProductImage() {
     const [loading, setLoading] = useState(false);
 
     const execute = useCallback(async (imageId: number): Promise<boolean> => {
         setLoading(true);
         try {
-            await ProductsVariantImageService.setMainProductVariantImage(imageId);
+            await ProductImageService.setMainImage(imageId);
             return true;
         } catch (err) {
-            console.error("[useSetMainProductVariantImage]", err);
+            console.error("[useSetMainProductImage]", err);
             return false;
         } finally {
             setLoading(false);

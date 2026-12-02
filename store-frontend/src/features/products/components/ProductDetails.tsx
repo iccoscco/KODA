@@ -27,10 +27,6 @@ import {
     TablePagination,
     Tabs,
     Tab,
-    FormControl,
-    InputLabel,
-    Select,
-    MenuItem,
 } from "@mui/material";
 import ArrowBackRoundedIcon from "@mui/icons-material/ArrowBackRounded";
 import InventoryRoundedIcon from "@mui/icons-material/Inventory2Rounded";
@@ -41,7 +37,6 @@ import CancelRoundedIcon from "@mui/icons-material/CancelRounded";
 import EditRoundedIcon from "@mui/icons-material/EditRounded";
 import ArrowCircleUpRoundedIcon from "@mui/icons-material/ArrowCircleUpRounded";
 import ArrowCircleDownRoundedIcon from "@mui/icons-material/ArrowCircleDownRounded";
-import HistoryRoundedIcon from "@mui/icons-material/HistoryRounded";
 import useMediaQuery from "@mui/material/useMediaQuery";
 import { useTheme, alpha } from "@mui/material/styles";
 
@@ -49,7 +44,7 @@ import { ProductService } from "../services/products.service";
 import { Product, StockMovement } from "../types/productsTypes";
 import { formatDateTime as fmtDateTime } from "@/shared/utils/dateFormat";
 import { toMediaUrl } from "@/shared/utils/mediaUrl";
-import { ImageLightbox, VariantImageThumb } from "./variantImageUi";
+import { ImageLightbox, ProductImageThumb } from "./productImageUi";
 import EditProduct from "./EditProduct";
 import { useHasPermission } from "@/shared/hooks/usePermission";
 import { PERMISSIONS } from "@/shared/config/permissions";
@@ -92,7 +87,6 @@ export default function ProductDetails({ id }: Props) {
     const [imageLightbox, setImageLightbox] = useState<{ src: string; alt: string } | null>(null);
     const [editProductOpen, setEditProductOpen] = useState(false);
     const [tabValue, setTabValue] = useState(0);
-    const [selectedVariantFilter, setSelectedVariantFilter] = useState<number | "ALL">("ALL");
 
     // Paginación para movimientos
     const [page, setPage] = useState(0);
@@ -158,44 +152,19 @@ export default function ProductDetails({ id }: Props) {
         setPage(0);
     };
 
-    const activeVariants = useMemo(
-        () => (product?.variants ?? []).filter((v) => v.isActive),
-        [product]
-    );
-
-    const buildVariantLabelForSelect = (v: any) => {
-        const parts = [];
-        if (v.colorName) parts.push(v.colorName);
-        if (v.sizeName) parts.push(v.sizeName);
-        const label = parts.join(" / ") || "Variante única";
-        return v.sku ? `${label} (SKU: ${v.sku})` : label;
-    };
-
     const kardexMovements = useMemo(() => {
         if (!product || movements.length === 0) return [];
 
-        const filtered = selectedVariantFilter === "ALL"
-            ? movements
-            : movements.filter((m) => m.productVariantId === selectedVariantFilter);
-
         // 1. Ordenar cronológicamente (ascendente) para el cálculo acumulado
-        const sorted = [...filtered].sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
+        const sorted = [...movements].sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
 
         let runningQty = 0;
         let runningVal = 0;
         
-        let baseCost = product.purchasePrice || 0;
-        if (selectedVariantFilter !== "ALL") {
-            const v = product.variants.find((varItem) => varItem.id === selectedVariantFilter);
-            if (v && v.purchasePrice != null) {
-                baseCost = v.purchasePrice;
-            }
-        }
-        let currentAvgCost = baseCost;
+        let currentAvgCost = product.purchasePrice || 0;
 
         const calculated = sorted.map((m) => {
-            const variant = product.variants.find((v) => v.id === m.productVariantId);
-            const purchaseCost = m.unitCost ?? variant?.purchasePrice ?? product.purchasePrice ?? 0;
+            const purchaseCost = m.unitCost ?? product.purchasePrice ?? 0;
             
             const isInput = m.type === "INPUT";
             let cu = 0;
@@ -231,7 +200,7 @@ export default function ProductDetails({ id }: Props) {
 
         // 2. Invertir para mostrar el más reciente al inicio
         return calculated.reverse();
-    }, [movements, product, selectedVariantFilter]);
+    }, [movements, product]);
 
     const paginatedMovements = useMemo(() => {
         return kardexMovements.slice(page * rowsPerPage, page * rowsPerPage + rowsPerPage);
@@ -272,6 +241,22 @@ export default function ProductDetails({ id }: Props) {
         );
     }
 
+    const currentStock = product.stock ?? 0;
+    const minStockValue = product.minStock ?? 0;
+    let stockColor: "success" | "warning" | "error" = "success";
+    let stockTooltip = "Stock adecuado";
+    if (currentStock <= 0) {
+        stockColor = "error";
+        stockTooltip = "Sin stock (agotado)";
+    } else if (currentStock <= minStockValue) {
+        stockColor = "error";
+        stockTooltip = `Bajo stock (mínimo: ${minStockValue})`;
+    } else if (currentStock <= minStockValue + 5) {
+        stockColor = "warning";
+        stockTooltip = "Stock próximo al mínimo";
+    }
+    const images = product.images ?? [];
+
     return (
         <Box sx={{ display: "flex", flexDirection: "column", gap: 4, pb: 6 }}>
             {/* Header Navigation */}
@@ -307,7 +292,7 @@ export default function ProductDetails({ id }: Props) {
                             />
                         </Stack>
                         <Typography variant="body2" color="text.secondary">
-                            Detalles completos del producto, variantes e historial de inventario
+                            Detalles completos del producto e historial de inventario
                         </Typography>
                     </Box>
                 </Box>
@@ -379,7 +364,31 @@ export default function ProductDetails({ id }: Props) {
                             </Grid>
                             <Grid size={{ xs: 6, sm: 6 }}>
                                 <Typography variant="caption" color="text.secondary" display="block">
-                                    Stock Mínimo Base
+                                    Stock Actual
+                                </Typography>
+                                <Tooltip title={stockTooltip}>
+                                    <Chip
+                                        label={`${product.stock ?? 0} unidades`}
+                                        size="small"
+                                        color={stockColor}
+                                        variant="outlined"
+                                        sx={{ fontWeight: 700 }}
+                                    />
+                                </Tooltip>
+                            </Grid>
+                            {product.sku ? (
+                                <Grid size={{ xs: 6, sm: 6 }}>
+                                    <Typography variant="caption" color="text.secondary" display="block">
+                                        SKU
+                                    </Typography>
+                                    <Typography variant="body2" fontWeight={500} color="text.primary">
+                                        {product.sku}
+                                    </Typography>
+                                </Grid>
+                            ) : null}
+                            <Grid size={{ xs: 6, sm: 6 }}>
+                                <Typography variant="caption" color="text.secondary" display="block">
+                                    Stock Mínimo
                                 </Typography>
                                 <Typography variant="body2" fontWeight={500} color="text.primary">
                                     {product.minStock} unidades
@@ -432,13 +441,13 @@ export default function ProductDetails({ id }: Props) {
                         }}
                     >
                         <Typography variant="subtitle1" fontWeight={700} color="primary">
-                            Precios de Referencia (Base)
+                            Precios
                         </Typography>
 
                         <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
                             <Box>
                                 <Typography variant="caption" color="text.secondary" display="block">
-                                    Costo de Compra Base
+                                    Costo de Compra
                                 </Typography>
                                 <Typography variant="h6" fontWeight={700} color="text.primary">
                                     {currency(product.purchasePrice)}
@@ -446,7 +455,7 @@ export default function ProductDetails({ id }: Props) {
                             </Box>
                             <Box sx={{ textAlign: "right" }}>
                                 <Typography variant="caption" color="text.secondary" display="block">
-                                    Precio de Venta Base
+                                    Precio de Venta
                                 </Typography>
                                 <Typography variant="h6" fontWeight={800} color="primary.main">
                                     {currency(product.salePrice)}
@@ -458,7 +467,7 @@ export default function ProductDetails({ id }: Props) {
 
                         <Box>
                             <Typography variant="caption" color="text.secondary" display="block" gutterBottom>
-                                Margen de Utilidad Estimado (Base)
+                                Margen de Utilidad Estimado
                             </Typography>
                             {product.salePrice > 0 ? (
                                 <Stack direction="row" alignItems="center" spacing={1}>
@@ -479,7 +488,7 @@ export default function ProductDetails({ id }: Props) {
                         {product.discountPercentage && product.discountPercentage > 0 ? (
                             <Box sx={{ p: 1.5, borderRadius: 2, bgcolor: (t) => alpha(t.palette.warning.main, 0.08), border: "1px dashed", borderColor: "warning.main" }}>
                                 <Typography variant="caption" color="warning.dark" fontWeight={700} display="block">
-                                    Descuento Activo Base: {product.discountPercentage}%
+                                    Descuento Activo: {product.discountPercentage}%
                                 </Typography>
                                 <Typography variant="caption" color="text.secondary" display="block">
                                     Vigente del {fmtDateTime(product.discountStart || "")} al {fmtDateTime(product.discountEnd || "")}
@@ -496,7 +505,7 @@ export default function ProductDetails({ id }: Props) {
                 <Tabs
                     value={tabValue}
                     onChange={(e, val) => setTabValue(val)}
-                    aria-label="Información de variantes e historial"
+                    aria-label="Información de imágenes e historial"
                     sx={{
                         '& .MuiTab-root': {
                             textTransform: 'none',
@@ -505,233 +514,35 @@ export default function ProductDetails({ id }: Props) {
                         }
                     }}
                 >
-                    <Tab label={`Variantes Activas (${activeVariants.length})`} />
+                    <Tab label={`Imágenes (${images.length})`} />
                     <Tab label={`Historial de Movimientos (${movements.length})`} />
                 </Tabs>
             </Box>
 
             {tabValue === 0 && (
                 <Box>
-                    {activeVariants.length === 0 ? (
+                    {images.length === 0 ? (
                         <Alert severity="info" sx={{ borderRadius: 2 }}>
-                            Este producto no tiene variantes registradas o activas actualmente.
+                            Este producto no tiene imágenes.
                         </Alert>
                     ) : (
-                        <Grid container spacing={2}>
-                            {activeVariants.map((variant) => {
-                                const finalSale = variant.salePrice ?? product.salePrice;
-                                const finalPurchase = variant.purchasePrice ?? product.purchasePrice;
-                                const hasPriceOverride = variant.salePrice != null || variant.purchasePrice != null;
-
-                                let stockColor = "success";
-                                let stockTooltip = "Stock adecuado";
-                                if (variant.stock <= 0) {
-                                    stockColor = "error";
-                                    stockTooltip = "Sin Stock (Agotado)";
-                                } else if (variant.stock <= variant.minStock) {
-                                    stockColor = "error";
-                                    stockTooltip = `Bajo stock (Mínimo de variante: ${variant.minStock})`;
-                                } else if (variant.stock <= variant.minStock + 5) {
-                                    stockColor = "warning";
-                                    stockTooltip = "Stock próximo al mínimo";
-                                }
-
+                        <Box sx={{ display: "flex", flexWrap: "wrap", gap: 2 }}>
+                            {images.map((img) => {
+                                const src = toMediaUrl(img.url);
+                                const alt = `${product.name} — imagen`;
                                 return (
-                                    <Grid key={variant.id} size={12}>
-                                        <Paper
-                                            variant="outlined"
-                                            sx={{
-                                                p: 2,
-                                                border: "1px solid",
-                                                borderColor: (t) => alpha(t.palette.divider, 0.15),
-                                                borderRadius: 2.5,
-                                                bgcolor: (t) =>
-                                                    t.palette.mode === "dark"
-                                                        ? alpha(t.palette.background.paper, 0.15)
-                                                        : alpha(t.palette.background.paper, 0.6),
-                                                display: "flex",
-                                                flexDirection: { xs: "column", md: "row" },
-                                                alignItems: { xs: "flex-start", md: "center" },
-                                                justifyContent: "space-between",
-                                                gap: 2,
-                                            }}
-                                        >
-                                            <Stack direction={{ xs: "column", sm: "row" }} spacing={2} alignItems={{ xs: "flex-start", sm: "center" }} sx={{ flex: 1 }}>
-                                                {/* Color */}
-                                                <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
-                                                    <Tooltip title={`Color: ${variant.colorName ?? "Sin color"}`}>
-                                                        <Box
-                                                            sx={{
-                                                                width: 24,
-                                                                height: 24,
-                                                                borderRadius: "50%",
-                                                                bgcolor: variant.colorHexCode || "#bdbdbd",
-                                                                border: "2px solid",
-                                                                borderColor: "background.paper",
-                                                                boxShadow: "0 0 0 1px rgba(0,0,0,0.15)",
-                                                                flexShrink: 0,
-                                                            }}
-                                                        />
-                                                    </Tooltip>
-                                                    <Typography variant="body2" fontWeight={700}>
-                                                        {variant.colorName ?? "Sin color"}
-                                                    </Typography>
-                                                </Box>
-
-                                                {/* Size Badge */}
-                                                <Chip
-                                                    label={`Talla: ${variant.sizeName ?? "Única"}`}
-                                                    size="small"
-                                                    variant="filled"
-                                                    sx={{
-                                                        fontWeight: 700,
-                                                        fontSize: "0.75rem",
-                                                        bgcolor: (t) =>
-                                                            t.palette.mode === "dark"
-                                                                ? alpha(t.palette.background.default, 0.6)
-                                                                : alpha(t.palette.grey[100], 1),
-                                                    }}
-                                                />
-
-                                                {/* SKU Badge */}
-                                                <Chip
-                                                    label={variant.sku ? `SKU: ${variant.sku}` : "Sin SKU"}
-                                                    size="small"
-                                                    variant="outlined"
-                                                    sx={{
-                                                        height: 24,
-                                                        fontSize: "0.75rem",
-                                                        fontWeight: 700,
-                                                        borderColor: "divider",
-                                                        color: variant.sku ? "text.secondary" : "text.disabled",
-                                                        borderStyle: variant.sku ? "solid" : "dashed",
-                                                    }}
-                                                />
-
-                                                {/* Stock Chip */}
-                                                <Tooltip title={stockTooltip}>
-                                                    <Chip
-                                                        label={`Stock: ${variant.stock}`}
-                                                        size="small"
-                                                        color={stockColor as "success" | "warning" | "error"}
-                                                        variant="outlined"
-                                                        sx={{ fontWeight: 700, fontSize: "0.75rem" }}
-                                                    />
-                                                </Tooltip>
-
-                                                {/* Stock Mínimo Badge */}
-                                                <Tooltip title={`Stock mínimo configurado para esta variante: ${variant.minStock ?? 5}`}>
-                                                    <Chip
-                                                        label={`Mín. Stock: ${variant.minStock ?? 5}`}
-                                                        size="small"
-                                                        variant="outlined"
-                                                        sx={{ height: 24, fontSize: "0.75rem", fontWeight: 700, borderColor: "divider", color: "text.secondary" }}
-                                                    />
-                                                </Tooltip>
-
-                                                 {/* Ver Kardex de esta variante */}
-                                                <Tooltip title="Ver historial de movimientos (Kardex)">
-                                                    <IconButton
-                                                        size="small"
-                                                        color="primary"
-                                                        onClick={() => {
-                                                            setSelectedVariantFilter(variant.id);
-                                                            setTabValue(1);
-                                                            setPage(0);
-                                                        }}
-                                                        sx={{
-                                                            height: 24,
-                                                            width: 24,
-                                                            bgcolor: (t) => alpha(t.palette.primary.main, 0.08),
-                                                            '&:hover': {
-                                                                bgcolor: (t) => alpha(t.palette.primary.main, 0.15),
-                                                            }
-                                                        }}
-                                                    >
-                                                        <HistoryRoundedIcon sx={{ fontSize: "1.1rem" }} />
-                                                    </IconButton>
-                                                </Tooltip>
-                                            </Stack>
-
-                                            {/* Pricing & Images */}
-                                            <Stack
-                                                direction={{ xs: "column", sm: "row" }}
-                                                spacing={{ xs: 2, sm: 3.5 }}
-                                                alignItems={{ xs: "flex-start", sm: "center" }}
-                                                sx={{
-                                                    alignSelf: { xs: "stretch", md: "auto" },
-                                                    justifyContent: { xs: "space-between", md: "flex-end" },
-                                                    pl: { xs: 0, md: 2 },
-                                                    width: { xs: "100%", md: "auto" },
-                                                }}
-                                            >
-                                                {/* Prices */}
-                                                <Stack
-                                                    direction="row"
-                                                    spacing={4}
-                                                    sx={{
-                                                        width: { xs: "100%", sm: "auto" },
-                                                        justifyContent: { xs: "space-between", sm: "flex-start" },
-                                                    }}
-                                                >
-                                                    <Box>
-                                                        <Tooltip title={variant.purchasePrice != null ? "Precio de compra propio configurado para esta variante" : "Precio de compra heredado del producto base (referencial)"}>
-                                                            <Typography variant="caption" color="text.secondary" display="block" sx={{ cursor: "help" }}>
-                                                                Costo Compra
-                                                            </Typography>
-                                                        </Tooltip>
-                                                        <Typography variant="body2" fontWeight={variant.purchasePrice != null ? 700 : 500} color={variant.purchasePrice != null ? "text.primary" : "text.secondary"}>
-                                                            {currency(finalPurchase)}{" "}
-                                                            <Box component="span" sx={{ fontSize: "0.7rem", color: variant.purchasePrice != null ? "success.main" : "text.disabled", fontWeight: 700, ml: 0.5 }}>
-                                                                {variant.purchasePrice != null ? "(Propio)" : "(Ref.)"}
-                                                            </Box>
-                                                        </Typography>
-                                                    </Box>
-                                                    <Box>
-                                                        <Tooltip title={variant.salePrice != null ? "Precio de venta propio configurado para esta variante" : "Precio de venta heredado del producto base (referencial)"}>
-                                                            <Typography variant="caption" color="text.secondary" display="block" sx={{ cursor: "help" }}>
-                                                                Precio Venta
-                                                            </Typography>
-                                                        </Tooltip>
-                                                        <Typography variant="body2" fontWeight={700} color={variant.salePrice != null ? "primary.main" : "text.secondary"}>
-                                                            {currency(finalSale)}{" "}
-                                                            <Box component="span" sx={{ fontSize: "0.7rem", color: variant.salePrice != null ? "primary.main" : "text.disabled", fontWeight: 700, ml: 0.5 }}>
-                                                                {variant.salePrice != null ? "(Propio)" : "(Ref.)"}
-                                                            </Box>
-                                                        </Typography>
-                                                    </Box>
-                                                </Stack>
-
-                                                {/* Images */}
-                                                <Box sx={{ display: "flex", gap: 0.75, flexWrap: "wrap", mt: { xs: 0.5, sm: 0 }, alignSelf: { xs: "flex-start", sm: "auto" } }}>
-                                                    {(variant.images ?? []).length === 0 ? (
-                                                        <Typography variant="caption" color="text.disabled" sx={{ fontStyle: "italic" }}>
-                                                            Sin fotos
-                                                        </Typography>
-                                                    ) : (
-                                                        (variant.images ?? []).map((img) => {
-                                                            const src = toMediaUrl(img.url);
-                                                            const alt = `Variante SKU: ${variant.sku ?? variant.id} — imagen`;
-                                                            return (
-                                                                <VariantImageThumb
-                                                                    key={img.id}
-                                                                    src={src}
-                                                                    alt={alt}
-                                                                    size={44}
-                                                                    isMain={img.isMain}
-                                                                    emphasized={img.isMain}
-                                                                    onExpand={() => setImageLightbox({ src, alt })}
-                                                                />
-                                                            );
-                                                        })
-                                                    )}
-                                                </Box>
-                                            </Stack>
-                                        </Paper>
-                                    </Grid>
+                                    <ProductImageThumb
+                                        key={img.id}
+                                        src={src}
+                                        alt={alt}
+                                        size={isSmallScreen ? 120 : 160}
+                                        isMain={img.isMain}
+                                        emphasized={img.isMain}
+                                        onExpand={() => setImageLightbox({ src, alt })}
+                                    />
                                 );
                             })}
-                        </Grid>
+                        </Box>
                     )}
                 </Box>
             )}
@@ -744,29 +555,6 @@ export default function ProductDetails({ id }: Props) {
                             <Typography variant="h6" fontWeight={750}>
                                 Kardex de Inventario
                             </Typography>
-                            <FormControl size="small" sx={{ minWidth: 260 }}>
-                                <InputLabel id="variant-filter-label">Filtrar por variante</InputLabel>
-                                <Select
-                                    labelId="variant-filter-label"
-                                    id="variant-filter"
-                                    value={selectedVariantFilter}
-                                    label="Filtrar por variante"
-                                    onChange={(e) => {
-                                        setSelectedVariantFilter(e.target.value as number | "ALL");
-                                        setPage(0);
-                                    }}
-                                    sx={{ borderRadius: 2 }}
-                                >
-                                    <MenuItem value="ALL">
-                                        Todas las variantes
-                                    </MenuItem>
-                                    {(product?.variants ?? []).filter(v => v.isActive).map((v) => (
-                                        <MenuItem key={v.id} value={v.id}>
-                                            {buildVariantLabelForSelect(v)}
-                                        </MenuItem>
-                                    ))}
-                                </Select>
-                            </FormControl>
                         </Box>
                     )}
 
@@ -806,10 +594,10 @@ export default function ProductDetails({ id }: Props) {
                         >
                             <InventoryRoundedIcon sx={{ fontSize: 44, color: "text.disabled", mb: 1.5 }} />
                             <Typography variant="subtitle1" fontWeight={700} color="text.secondary" gutterBottom>
-                                Sin movimientos para esta variante
+                                Sin movimientos
                             </Typography>
                             <Typography variant="body2" color="text.secondary" sx={{ maxWidth: 450, mx: "auto" }}>
-                                No se han registrado movimientos de stock específicos para la variante seleccionada.
+                                No se han registrado movimientos de stock para este producto.
                             </Typography>
                         </Paper>
                     ) : (
@@ -820,7 +608,6 @@ export default function ProductDetails({ id }: Props) {
                                     <TableHead sx={{ bgcolor: (t) => t.palette.mode === "dark" ? alpha(t.palette.background.paper, 0.2) : alpha(t.palette.action.hover, 0.1) }}>
                                         <TableRow>
                                             <TableCell rowSpan={2} sx={{ fontWeight: 750, verticalAlign: "middle" }}>Fecha y Hora</TableCell>
-                                            <TableCell rowSpan={2} sx={{ fontWeight: 750, verticalAlign: "middle" }}>Variante</TableCell>
                                             <TableCell rowSpan={2} sx={{ fontWeight: 750, verticalAlign: "middle" }}>Detalle / Motivo</TableCell>
                                             <TableCell colSpan={3} align="center" sx={{ fontWeight: 750, bgcolor: (t) => alpha(t.palette.success.main, 0.08), borderBottom: "1px solid", borderColor: (t) => alpha(t.palette.divider, 0.1) }}>Entradas</TableCell>
                                             <TableCell colSpan={3} align="center" sx={{ fontWeight: 750, bgcolor: (t) => alpha(t.palette.error.main, 0.08), borderBottom: "1px solid", borderColor: (t) => alpha(t.palette.divider, 0.1) }}>Salidas (Ventas / Retiros)</TableCell>
@@ -851,7 +638,6 @@ export default function ProductDetails({ id }: Props) {
                                                     sx={{ "&:last-child td, &:last-child th": { border: 0 } }}
                                                 >
                                                     <TableCell>{fmtDateTime(m.createdAt)}</TableCell>
-                                                    <TableCell sx={{ fontWeight: 500 }}>{m.variantLabel}</TableCell>
                                                     <TableCell>{translateReason(m.reason)}</TableCell>
                                                     
                                                     {/* Entradas */}
@@ -930,13 +716,6 @@ export default function ProductDetails({ id }: Props) {
                                             </Typography>
                                             <Typography variant="caption" sx={{ display: "flex", alignItems: "center", gap: 0.5, color: "text.secondary", bgcolor: (t) => t.palette.mode === "dark" ? alpha(t.palette.common.white, 0.05) : alpha(t.palette.common.black, 0.04), px: 1, py: 0.25, borderRadius: 1.5 }}>
                                                 Resp: {m.userName || "Sistema"}
-                                            </Typography>
-                                        </Box>
-
-                                        {/* Variant Info */}
-                                        <Box sx={{ mb: 1.5 }}>
-                                            <Typography variant="subtitle2" fontWeight={700}>
-                                                {m.variantLabel}
                                             </Typography>
                                         </Box>
 

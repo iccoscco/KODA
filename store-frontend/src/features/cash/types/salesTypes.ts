@@ -9,13 +9,52 @@ export type PaymentMethod = "YAPE" | "PLIN" | "CASH" | "TRANSFER" | "CARD";
 
 export type PaymentStatus = "PENDING" | "COMPLETED" | "FAILED";
 
+export type DocumentType = "RECIBO" | "BOLETA" | "FACTURA";
+
+export type ComprobanteStatus =
+    | "RECIBO_INTERNO"
+    | "PENDIENTE_SUNAT"
+    | "PENDIENTE_RESUMEN"
+    | "ENVIADO_RESUMEN"
+    | "ACEPTADO"
+    | "RECHAZADO"
+    | "ANULACION_PENDIENTE"
+    | "ANULACION_RECHAZADA"
+    | "ANULADO";
+
+export interface Comprobante {
+    id: number;
+    orderId: number;
+    tipoDoc: DocumentType;
+    /** Serie-correlativo, ej. F001-00000001 */
+    numero: string;
+    estado: ComprobanteStatus;
+    clienteTipoDoc?: string | null;
+    clienteNumero?: string | null;
+    clienteNombre?: string | null;
+    subtotal: number;
+    igv: number;
+    total: number;
+    codigoSunat?: string | null;
+    descripcionSunat?: string | null;
+    tieneXml: boolean;
+    tieneCdr: boolean;
+    fechaEmision?: string;
+    createdAt?: string;
+}
+
+export interface ClientDocument {
+    /** "0" sin documento, "1" DNI, "6" RUC */
+    docType: string;
+    docNumber: string;
+    name: string;
+}
+
 export interface OrderItem {
     id: number;
     orderId: number;
-    productVariantId: number;
+    productId: number;
     productName: string;
-    colorName: string | null;
-    sizeName: string | null;
     /** Ruta relativa; combinar con base API para URL absoluta. */
     imageUrl?: string | null;
     quantity: number;
@@ -59,12 +98,14 @@ export interface Sale {
     orderItems: OrderItem[];
     payments: Payment[];
     shippingAddress: ShippingAddress | null;
+    /** Recibo, boleta o factura asociada a la venta. */
+    comprobante?: Comprobante | null;
     createdAt: string;
     updatedAt: string;
 }
 
 export interface OrderItemCreate {
-    productVariantId: number;
+    productId: number;
     quantity: number;
     customUnitPrice?: number;
 }
@@ -88,6 +129,9 @@ export interface CreateSale {
     payments: PaymentCreate[];
     /** Obligatorio si hay más de una sesión de caja abierta. */
     cashRegisterId?: number;
+    /** Por defecto RECIBO (sin SUNAT). */
+    documentType?: DocumentType;
+    client?: ClientDocument;
 }
 
 export interface OrderStatusUpdate {

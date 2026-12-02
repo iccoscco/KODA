@@ -9,12 +9,12 @@ import com.yisus.store_backend.order.dto.*;
 import com.yisus.store_backend.order.model.*;
 import com.yisus.store_backend.order.repository.*;
 import com.yisus.store_backend.order.service.OrderService;
+import com.yisus.store_backend.sunat.dto.ClientDocumentDTO;
+import com.yisus.store_backend.sunat.service.ComprobanteService;
 import com.yisus.store_backend.product.model.Product;
 import com.yisus.store_backend.product.model.ProductImage;
-import com.yisus.store_backend.product.model.ProductVariant;
 import com.yisus.store_backend.product.repository.ProductImageRepository;
 import com.yisus.store_backend.product.repository.ProductRepository;
-import com.yisus.store_backend.product.repository.ProductVariantRepository;
 import com.yisus.store_backend.notification.model.NotificationType;
 import com.yisus.store_backend.notification.service.NotificationService;
 import com.yisus.store_backend.user.model.User;
@@ -48,7 +48,6 @@ public class OrderServiceImpl implements OrderService {
     private final PaymentRepository paymentRepository;
     private final ShippingAddressRepository shippingAddressRepository;
     private final UserRepository userRepository;
-    private final ProductVariantRepository productVariantRepository;
     private final ProductRepository productRepository;
     private final ProductImageRepository productImageRepository;
     @Lazy
@@ -57,6 +56,8 @@ public class OrderServiceImpl implements OrderService {
     private final CashOpeningRepository cashOpeningRepository;
     private final NotificationService notificationService;
     private final StockMovementService stockMovementService;
+    private final ComprobanteService comprobanteService;
+    private final com.yisus.store_backend.sede.context.SedeContext sedeContext;
     
     @Override
     @Transactional
@@ -68,7 +69,13 @@ public class OrderServiceImpl implements OrderService {
         CashRegister cashRegister = resolveCashRegisterForNewOrder(dto.getCashRegisterId());
 
         // Crear orden - Punto de Venta: automáticamente marcada como PAGADA
+        com.yisus.store_backend.sede.model.Sede sede = sedeContext.requireSede();
+        if (cashRegister.getSede() == null || !cashRegister.getSede().getId().equals(sede.getId())) {
+            throw new IllegalArgumentException("La caja seleccionada no pertenece a la sede actual.");
+        }
+
         Order order = Order.builder()
+                .sede(sede)
                 .user(user)
                 .status(Order.OrderStatus.PAID)
                 .total(BigDecimal.ZERO)
@@ -80,25 +87,24 @@ public class OrderServiceImpl implements OrderService {
         // Calcular total y crear items
         BigDecimal total = BigDecimal.ZERO;
         for (OrderItemCreateDTO itemDto : dto.getOrderItems()) {
-            ProductVariant variant = productVariantRepository.findById(itemDto.getProductVariantId())
-                    .orElseThrow(() -> new RuntimeException("Product variant not found"));
-            
+            Product product = productRepository.findById(itemDto.getProductId())
+                    .orElseThrow(() -> new RuntimeException("Product not found"));
+
             // Validar stock
-            if (variant.getStock() < itemDto.getQuantity()) {
-                throw new RuntimeException("Insufficient stock for variant: " + variant.getId());
+            if (product.getStock() < itemDto.getQuantity()) {
+                throw new RuntimeException("Insufficient stock for product: " + product.getName());
             }
-            
-            // Calcular precio unitario (usa override de la variante si existe)
+
+            // Calcular precio unitario
             BigDecimal unitPrice;
-            Product product = variant.getProduct();
 
             if (itemDto.getCustomUnitPrice() != null) {
                 // Validar permisos para precio personalizado
-                validateCustomPricePermissions(itemDto.getCustomUnitPrice(), variant);
+                validateCustomPricePermissions(itemDto.getCustomUnitPrice(), product);
                 unitPrice = itemDto.getCustomUnitPrice();
             } else {
-                // Usar precio efectivo de la variante (descuento del producto si vigente)
-                unitPrice = calculateEffectivePrice(variant);
+                // Usar precio efectivo del producto (con descuento si vigente)
+                unitPrice = calculateEffectivePrice(product);
             }
             
             BigDecimal itemTotal = unitPrice.multiply(BigDecimal.valueOf(itemDto.getQuantity()));
@@ -106,14 +112,13 @@ public class OrderServiceImpl implements OrderService {
 
             // Bug #5 fix: incrementar total_sold del producto
             product.setTotalSold(product.getTotalSold() + itemDto.getQuantity());
-            productRepository.save(product);
             
-            BigDecimal purchasePrice = resolveEffectivePurchasePrice(variant);
+            BigDecimal purchasePrice = product.getPurchasePrice();
 
             // Crear order item
             OrderItem orderItem = OrderItem.builder()
                     .order(order)
-                    .productVariant(variant)
+                    .product(product)
                     .quantity(itemDto.getQuantity())
                     .unitPrice(unitPrice)
                     .purchasePrice(purchasePrice)
@@ -123,18 +128,17 @@ public class OrderServiceImpl implements OrderService {
             order.getOrderItems().add(orderItem);
             
             // Restar stock
-            int newStock = variant.getStock() - itemDto.getQuantity();
-            variant.setStock(newStock);
-            productVariantRepository.save(variant);
-            stockMovementService.registerMovement(variant, itemDto.getQuantity(), MovementType.OUTPUT, "SALE");
+            int newStock = product.getStock() - itemDto.getQuantity();
+            product.setStock(newStock);
+            productRepository.save(product);
+            stockMovementService.registerMovement(product, itemDto.getQuantity(), MovementType.OUTPUT, "SALE");
 
             // Notificar si el stock quedó en o por debajo del mínimo (solo usuarios con centro de notificaciones)
-            int minStock = variant.getMinStock() != null ? variant.getMinStock() : 0;
+            int minStock = product.getMinStock() != null ? product.getMinStock() : 0;
             if (newStock <= minStock) {
-                String variantDesc = buildVariantDescription(variant);
                 NotificationType notifType = newStock == 0 ? NotificationType.ALERT : NotificationType.WARNING;
                 String title = (newStock == 0 ? "Sin stock: " : "Stock bajo: ") + product.getName();
-                String message = variantDesc + " — Stock actual: " + newStock
+                String message = "Stock actual: " + newStock
                         + " (mínimo: " + minStock + ")";
                 String link = "/products?search=" + java.net.URLEncoder.encode(product.getName(), java.nio.charset.StandardCharsets.UTF_8);
                 notificationService.createForUsersWithPermission("notifications.read", title, message, notifType, link);
@@ -190,6 +194,17 @@ public class OrderServiceImpl implements OrderService {
         savedOrder.setPayments(savedPayments);
         savedOrder.setShippingAddress(savedAddress);
         
+        // Comprobante (recibo / boleta / factura): se numera en esta misma transacción.
+        // El envío a SUNAT se hace después de confirmarla (ver SunatEmissionService).
+        ClientDocumentDTO client = dto.getClient() != null ? dto.getClient() : new ClientDocumentDTO();
+        if (client.getName() == null || client.getName().isBlank()) {
+            // Solo el nombre que escribió el cajero (no el "Público General" por defecto):
+            // en boletas desde S/ 700 el nombre es obligatorio.
+            String escrito = addressDto.getFullName();
+            client.setName(escrito != null ? escrito.trim() : "");
+        }
+        comprobanteService.createFor(savedOrder, dto.getDocumentType(), client);
+
         // Punto de Venta: generar automáticamente el ingreso en caja
         cashService.createInflowFromOrder(savedOrder.getId());
         
@@ -214,14 +229,14 @@ public class OrderServiceImpl implements OrderService {
         
         // Si el estado es CANCELLED, devolver stock y revertir total_sold
         if (status == Order.OrderStatus.CANCELLED) {
+            // Anula (o da de baja en SUNAT) el comprobante; falla si no se puede anular aún.
+            comprobanteService.onOrderCancelled(order);
             for (OrderItem item : order.getOrderItems()) {
-                ProductVariant variant = item.getProductVariant();
-                variant.setStock(variant.getStock() + item.getQuantity());
-                productVariantRepository.save(variant);
-                stockMovementService.registerMovement(variant, item.getQuantity(), MovementType.INPUT, "CANCELLED_SALE");
+                Product prod = item.getProduct();
+                prod.setStock(prod.getStock() + item.getQuantity());
+                stockMovementService.registerMovement(prod, item.getQuantity(), MovementType.INPUT, "CANCELLED_SALE");
 
                 // Revertir total_sold al cancelar
-                Product prod = variant.getProduct();
                 prod.setTotalSold(Math.max(0L, prod.getTotalSold() - item.getQuantity()));
                 productRepository.save(prod);
             }
@@ -401,14 +416,18 @@ public class OrderServiceImpl implements OrderService {
                 .shippingAddress(order.getShippingAddress() != null ?
                         convertShippingAddressToDTO(order.getShippingAddress()) : null)
                 .cashRegisterId(order.getCashRegister() != null ? order.getCashRegister().getId() : null)
+                .sedeId(order.getSede() != null ? order.getSede().getId() : null)
+                .sedeNombre(order.getSede() != null ? order.getSede().getNombre() : null)
+                .sedeDireccion(order.getSede() != null ? order.getSede().getDireccion() : null)
+                .comprobante(comprobanteService.findByOrderId(order.getId()).orElse(null))
                 .createdAt(order.getCreatedAt())
                 .updatedAt(order.getUpdatedAt())
                 .build();
     }
     
     private OrderItemDTO convertOrderItemToDTO(OrderItem item) {
-        ProductVariant v = item.getProductVariant();
-        List<ProductImage> images = productImageRepository.findByProductVariantIdOrderByIsMainDesc(v.getId());
+        Product product = item.getProduct();
+        List<ProductImage> images = productImageRepository.findByProductIdOrderByIsMainDesc(product.getId());
         String imageUrl = images.isEmpty() ? null : images.get(0).getUrl();
 
         BigDecimal purchasePrice;
@@ -417,18 +436,15 @@ public class OrderServiceImpl implements OrderService {
             purchasePrice = item.getPurchasePrice();
             profitEstimated = Boolean.TRUE.equals(item.getPurchasePriceEstimated());
         } else {
-            purchasePrice = resolveEffectivePurchasePrice(v);
+            purchasePrice = product.getPurchasePrice();
             profitEstimated = purchasePrice != null;
         }
 
         return OrderItemDTO.builder()
                 .id(item.getId())
                 .orderId(item.getOrder().getId())
-                .productVariantId(v.getId())
-                .productName(v.getProduct().getName())
-                // Bug #2 fix: null-safe para variantes DEFAULT sin color/talla
-                .colorName(v.getColor() != null ? v.getColor().getName() : null)
-                .sizeName(v.getSize() != null ? v.getSize().getName() : null)
+                .productId(product.getId())
+                .productName(product.getName())
                 .imageUrl(imageUrl)
                 .quantity(item.getQuantity())
                 .unitPrice(item.getUnitPrice())
@@ -440,15 +456,6 @@ public class OrderServiceImpl implements OrderService {
                 .build();
     }
 
-    /** Precio de compra efectivo: variante → producto. */
-    private BigDecimal resolveEffectivePurchasePrice(ProductVariant variant) {
-        if (variant.getPurchasePrice() != null) {
-            return variant.getPurchasePrice();
-        }
-        Product product = variant.getProduct();
-        return product != null ? product.getPurchasePrice() : null;
-    }
-    
     private PaymentDTO convertPaymentToDTO(Payment payment) {
         return PaymentDTO.builder()
                 .id(payment.getId())
@@ -491,17 +498,9 @@ public class OrderServiceImpl implements OrderService {
      * Bug #1 fix: calcula el precio efectivo de venta aplicando el descuento
      * si hay uno vigente en este momento. Si no, devuelve el sale_price normal.
      */
-    /**
-     * Precio de venta efectivo de una variante: usa el override de la variante
-     * si está definido, si no hereda del producto, y aplica el descuento del
-     * producto cuando está vigente.
-     */
-    private BigDecimal calculateEffectivePrice(ProductVariant variant) {
-        Product product = variant.getProduct();
-        BigDecimal basePrice = variant.getSalePrice() != null
-                ? variant.getSalePrice()
-                : product.getSalePrice();
-        return applyProductDiscount(basePrice, product);
+    /** Precio de venta efectivo del producto, aplicando el descuento si está vigente. */
+    private BigDecimal calculateEffectivePrice(Product product) {
+        return applyProductDiscount(product.getSalePrice(), product);
     }
 
     private BigDecimal applyProductDiscount(BigDecimal basePrice, Product product) {
@@ -523,9 +522,9 @@ public class OrderServiceImpl implements OrderService {
 
     /**
      * Valida si el usuario tiene permisos para usar el precio personalizado.
-     * Usa el precio de compra/venta efectivo de la variante (con fallback al producto).
+     * Usa el precio de compra/venta efectivo del producto.
      */
-    private void validateCustomPricePermissions(BigDecimal customPrice, ProductVariant variant) {
+    private void validateCustomPricePermissions(BigDecimal customPrice, Product product) {
         Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
 
         if (authentication == null || !authentication.isAuthenticated()) {
@@ -536,11 +535,8 @@ public class OrderServiceImpl implements OrderService {
                 .map(auth -> auth.getAuthority())
                 .collect(Collectors.toSet());
 
-        Product product = variant.getProduct();
-        BigDecimal effectiveSalePrice = calculateEffectivePrice(variant);
-        BigDecimal effectivePurchasePrice = variant.getPurchasePrice() != null
-                ? variant.getPurchasePrice()
-                : product.getPurchasePrice();
+        BigDecimal effectiveSalePrice = calculateEffectivePrice(product);
+        BigDecimal effectivePurchasePrice = product.getPurchasePrice();
 
         // Si el precio personalizado es menor al precio de venta efectivo
         if (customPrice.compareTo(effectiveSalePrice) < 0) {
@@ -561,20 +557,5 @@ public class OrderServiceImpl implements OrderService {
         if (customPrice.compareTo(BigDecimal.ZERO) < 0) {
             throw new IllegalArgumentException("El precio personalizado no puede ser negativo");
         }
-    }
-
-    private String buildVariantDescription(ProductVariant variant) {
-        StringBuilder sb = new StringBuilder();
-        if (variant.getColor() != null) sb.append(variant.getColor().getName());
-        if (variant.getSize() != null) {
-            if (!sb.isEmpty()) sb.append(" / ");
-            sb.append(variant.getSize().getName());
-        }
-        if (variant.getSku() != null && !variant.getSku().isBlank()) {
-            if (!sb.isEmpty()) sb.append(" (");
-            else sb.append("(");
-            sb.append("SKU: ").append(variant.getSku()).append(")");
-        }
-        return sb.isEmpty() ? "Variante única" : sb.toString();
     }
 }

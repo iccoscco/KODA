@@ -1,9 +1,8 @@
 package com.yisus.store_backend.order.service;
 
 import com.yisus.store_backend.order.dto.OrderDTO;
-import com.yisus.store_backend.order.dto.OrderItemDTO;
-import com.yisus.store_backend.order.dto.PaymentDTO;
-import com.yisus.store_backend.order.dto.ShippingAddressDTO;
+import com.yisus.store_backend.order.service.receipt.ReceiptContent;
+import com.yisus.store_backend.order.service.receipt.ReceiptContentFactory;
 import com.yisus.store_backend.storeconfig.model.StoreConfig;
 import com.yisus.store_backend.storeconfig.service.StoreConfigService;
 import lombok.RequiredArgsConstructor;
@@ -15,19 +14,37 @@ import java.io.OutputStream;
 import java.math.BigDecimal;
 import java.net.InetSocketAddress;
 import java.net.Socket;
-import java.time.ZonedDateTime;
+import java.nio.charset.Charset;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
 
+/**
+ * Impresión directa en ticketera ESC/POS (48 columnas) con el mismo contenido y orden que el PDF:
+ * emisor, caja con tipo de documento y número, cliente, ítems, totales, QR (boleta/factura),
+ * monto en letras, forma de pago y pie.
+ */
 @Service
 @RequiredArgsConstructor
 @Slf4j
 public class EscPosPrintService {
 
-    private final StoreConfigService storeConfigService;
-
+    private static final Charset CP850 = Charset.forName("CP850");
     private static final DateTimeFormatter FMT_FECHA = DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm");
+    private static final int COLS = 48;
+
+    private static final byte[] INIT = {0x1B, 0x40};
+    private static final byte[] CHARSET_PC850 = {0x1B, 0x74, 0x02};
+    private static final byte[] ALIGN_LEFT = {0x1B, 0x61, 0x00};
+    private static final byte[] ALIGN_CENTER = {0x1B, 0x61, 0x01};
+    private static final byte[] BOLD_ON = {0x1B, 0x45, 0x01};
+    private static final byte[] BOLD_OFF = {0x1B, 0x45, 0x00};
+    private static final byte[] SIZE_NORMAL = {0x1D, 0x21, 0x00};
+    private static final byte[] SIZE_TALL = {0x1D, 0x21, 0x01};
+    private static final byte[] SIZE_BIG = {0x1D, 0x21, 0x11};
+
+    private final StoreConfigService storeConfigService;
+    private final ReceiptContentFactory contentFactory;
 
     public void printOrderDirect(OrderDTO order) {
         StoreConfig cfg = storeConfigService.getRawConfig();
@@ -43,10 +60,10 @@ public class EscPosPrintService {
             throw new RuntimeException("La IP o el puerto de la impresora no están configurados.");
         }
 
-        byte[] payload = generateEscPosPayload(order, cfg);
+        byte[] payload = generateEscPosPayload(contentFactory.build(order));
 
         try (Socket socket = new Socket()) {
-            socket.connect(new InetSocketAddress(ip, port), 4000); // 4 segundos de timeout
+            socket.connect(new InetSocketAddress(ip, port), 4000);
             try (OutputStream out = socket.getOutputStream()) {
                 out.write(payload);
                 out.flush();
@@ -58,183 +75,111 @@ public class EscPosPrintService {
         }
     }
 
-    private byte[] generateEscPosPayload(OrderDTO order, StoreConfig cfg) {
+    private byte[] generateEscPosPayload(ReceiptContent c) {
         try (ByteArrayOutputStream out = new ByteArrayOutputStream()) {
-            // Inicializar impresora
-            out.write(new byte[]{0x1B, 0x40});
+            out.write(INIT);
+            out.write(CHARSET_PC850);
 
-            // Configurar juego de caracteres de la ticketera a español/latinoamericano
-            // ESC t n (n = 2 suele ser multilingüe / PC850 o similar)
-            out.write(new byte[]{0x1B, 0x74, 0x02});
+            // ── Emisor ──
+            out.write(ALIGN_CENTER);
+            out.write(BOLD_ON);
+            out.write(SIZE_TALL);
+            line(out, c.issuerName().toUpperCase());
+            out.write(SIZE_NORMAL);
+            if (c.issuerRuc() != null) {
+                line(out, "R.U.C. : " + c.issuerRuc());
+            }
+            for (String a : c.issuerAddressLines()) {
+                for (String w : wrap(a.toUpperCase(), COLS)) line(out, w);
+            }
+            out.write(BOLD_OFF);
+            line(out, "");
 
-            // 1. Cabecera (Nombre de tienda - Centrado, Negrita, Grande)
-            out.write(new byte[]{0x1B, 0x61, 0x01}); // Centrado
-            out.write(new byte[]{0x1B, 0x45, 0x01}); // Negrita ON
-            out.write(new byte[]{0x1D, 0x21, 0x11}); // Doble ancho y alto
+            // ── Caja del documento ──
+            out.write(BOLD_ON);
+            line(out, "+" + "-".repeat(COLS - 2) + "+");
+            line(out, boxLine(c.title()));
+            line(out, boxLine("Nº " + c.number()));
+            line(out, "+" + "-".repeat(COLS - 2) + "+");
+            out.write(BOLD_OFF);
 
-            String storeName = (cfg.getStoreName() != null && !cfg.getStoreName().isBlank())
-                    ? cfg.getStoreName().trim()
-                    : "Mi Tienda";
-            out.write((storeName + "\n").getBytes("CP850"));
+            // ── Cliente ──
+            out.write(ALIGN_LEFT);
+            line(out, "");
+            for (String w : wrap("Cliente : " + c.clientName(), COLS)) line(out, w);
+            if (c.clientDocLabel() != null) {
+                line(out, c.clientDocLabel() + " : " + c.clientDocNumber());
+            }
+            line(out, "Fecha : " + c.issuedAt().format(FMT_FECHA) + "   Moneda : SOLES");
+            if (c.attendedBy() != null) {
+                for (String w : wrap("Atendido por : " + c.attendedBy(), COLS)) line(out, w);
+            }
+            line(out, separator());
 
-            // Restablecer tamaño normal
-            out.write(new byte[]{0x1D, 0x21, 0x00});
-
-            // Dirección
-            if (cfg.getStoreAddress() != null && !cfg.getStoreAddress().isBlank()) {
-                out.write(new byte[]{0x1B, 0x45, 0x00}); // Negrita OFF
-                for (String line : cfg.getStoreAddress().split("\\R")) {
-                    String trimmed = line.trim();
-                    if (!trimmed.isEmpty()) {
-                        out.write((trimmed + "\n").getBytes("CP850"));
-                    }
+            // ── Ítems: CANT(5) PRODUCTO(23) P.U.(10) TOTAL(10) ──
+            out.write(BOLD_ON);
+            line(out, padRight("CANT.", 5) + padRight("PRODUCTO", 23) + padLeft("P.U.", 10) + padLeft("TOTAL", 10));
+            out.write(BOLD_OFF);
+            line(out, separator());
+            for (ReceiptContent.Item it : c.items()) {
+                List<String> desc = wrap(it.description(), 23);
+                line(out, padRight(it.quantity(), 5) + padRight(desc.get(0), 23)
+                        + padLeft(money(it.unitPrice()), 10) + padLeft(money(it.total()), 10));
+                for (int i = 1; i < desc.size(); i++) {
+                    line(out, " ".repeat(5) + desc.get(i));
                 }
             }
+            line(out, separator());
 
-            // RUC
-            if (cfg.getStoreRuc() != null && !cfg.getStoreRuc().isBlank()) {
-                out.write(("RUC: " + cfg.getStoreRuc().trim() + "\n").getBytes("CP850"));
-            }
-
-            // Separador
-            out.write(new byte[]{0x1B, 0x61, 0x00}); // Alinear Izquierda
-            out.write((getSeparator() + "\n").getBytes("CP850"));
-
-            // Título Nota de Venta
-            out.write(new byte[]{0x1B, 0x61, 0x01}); // Centrado
-            out.write(new byte[]{0x1B, 0x45, 0x01}); // Negrita ON
-            out.write(new byte[]{0x1D, 0x21, 0x01}); // Doble alto
-            out.write("NOTA DE VENTA\n".getBytes("CP850"));
-            out.write(String.format("Nº %06d\n", order.getId()).getBytes("CP850"));
-
-            // Restablecer
-            out.write(new byte[]{0x1B, 0x45, 0x00}); // Negrita OFF
-            out.write(new byte[]{0x1D, 0x21, 0x00}); // Tamaño normal
-
-            // Fecha Emisión
-            out.write(new byte[]{0x1B, 0x61, 0x00}); // Izquierda
-            if (order.getCreatedAt() != null) {
-                out.write(("Fecha de emisión: " + order.getCreatedAt().format(FMT_FECHA) + "\n").getBytes("CP850"));
-            }
-
-            // Destino
-            ShippingAddressDTO ship = order.getShippingAddress();
-            if (ship != null) {
-                String dest = buildDestinoLine(ship);
-                if (dest != null) {
-                    out.write(("Destino: " + dest + "\n").getBytes("CP850"));
-                }
-            }
-
-            out.write((getSeparator() + "\n").getBytes("CP850"));
-
-            // 2. Datos del Comprador
-            out.write(new byte[]{0x1B, 0x45, 0x01}); // Negrita ON
-            out.write("CLIENTE / DATOS DEL COMPRADOR\n".getBytes("CP850"));
-            out.write(new byte[]{0x1B, 0x45, 0x00}); // Negrita OFF
-
-            if (ship != null) {
-                if (ship.getFullName() != null && !ship.getFullName().isBlank()) {
-                    out.write(("Nombre: " + ship.getFullName().trim() + "\n").getBytes("CP850"));
-                }
-                if (ship.getPhone() != null && !ship.getPhone().isBlank()) {
-                    out.write(("Tel.: " + ship.getPhone().trim() + "\n").getBytes("CP850"));
-                }
-                if (ship.getAddress() != null && !ship.getAddress().isBlank()) {
-                    out.write(("Dirección: " + ship.getAddress().trim() + "\n").getBytes("CP850"));
-                }
-                if (ship.getCity() != null && !ship.getCity().isBlank()) {
-                    out.write(("Ciudad: " + ship.getCity().trim() + "\n").getBytes("CP850"));
-                }
+            // ── Totales ──
+            if (c.electronic()) {
+                kv(out, "Venta Gravada", "S/ " + money(c.gravada()));
+                kv(out, "Total I.G.V.", "S/ " + money(c.igv()));
+                out.write(BOLD_ON);
+                kv(out, "Total Precio de Venta", "S/ " + money(c.total()));
+                out.write(BOLD_OFF);
             } else {
-                out.write("Nombre: —\n".getBytes("CP850"));
+                out.write(BOLD_ON);
+                out.write(SIZE_TALL);
+                kv(out, "TOTAL", "S/ " + money(c.total()));
+                out.write(SIZE_NORMAL);
+                out.write(BOLD_OFF);
+            }
+            line(out, separator());
+
+            // ── Monto en letras ──
+            out.write(ALIGN_CENTER);
+            for (String w : wrap("SON: " + c.totalEnLetras(), COLS)) line(out, w);
+            out.write(ALIGN_LEFT);
+            line(out, separator());
+
+            // ── Forma de pago ──
+            line(out, "Forma de Pago : Contado");
+            for (ReceiptContent.Payment p : c.payments()) {
+                kv(out, p.method(), "S/ " + money(p.amount()));
+            }
+            line(out, "");
+
+            // ── QR (solo boleta/factura) ──
+            if (c.qrData() != null) {
+                out.write(ALIGN_CENTER);
+                writeQr(out, c.qrData());
+                line(out, "");
             }
 
-            out.write((getSeparator() + "\n").getBytes("CP850"));
-
-            // 3. Tabla de Items
-            // CANT(5) | DESCRIPCIÓN(23) | P. UNIT(10) | TOTAL(10) -> Total 48 columnas
-            out.write(new byte[]{0x1B, 0x45, 0x01}); // Negrita ON
-            out.write((padRight("CANT", 5) + padRight("DESCRIPCIÓN", 23) + padLeft("P. UNIT", 10) + padLeft("TOTAL", 10) + "\n").getBytes("CP850"));
-            out.write(new byte[]{0x1B, 0x45, 0x00}); // Negrita OFF
-
-            if (order.getOrderItems() != null) {
-                for (OrderItemDTO item : order.getOrderItems()) {
-                    String desc = item.getProductName() != null ? item.getProductName() : "—";
-                    if (item.getColorName() != null && !item.getColorName().isBlank()) {
-                        desc += " - " + item.getColorName();
-                    }
-                    if (item.getSizeName() != null && !item.getSizeName().isBlank()) {
-                        desc += " T:" + item.getSizeName();
-                    }
-
-                    List<String> rows = formatItemRow(
-                            String.valueOf(item.getQuantity()),
-                            desc,
-                            amountPlain(item.getUnitPrice()),
-                            amountPlain(item.getTotalPrice())
-                    );
-                    for (String row : rows) {
-                        out.write((row + "\n").getBytes("CP850"));
-                    }
-                }
+            // ── Pie ──
+            out.write(ALIGN_CENTER);
+            boolean first = true;
+            for (String f : c.footerLines()) {
+                if (first) out.write(BOLD_ON);
+                for (String w : wrap(f, COLS)) line(out, w);
+                if (first) out.write(BOLD_OFF);
+                first = false;
             }
+            line(out, "\n\n\n");
 
-            out.write((getSeparator() + "\n").getBytes("CP850"));
-
-            // 4. Total Documento (Negrita, Grande)
-            out.write(new byte[]{0x1B, 0x61, 0x02}); // Alinear Derecha
-            out.write(new byte[]{0x1B, 0x45, 0x01}); // Negrita ON
-            out.write(new byte[]{0x1D, 0x21, 0x01}); // Doble alto
-            String totalStr = "TOTAL (S/): " + amountPlain(order.getTotal());
-            out.write((totalStr + "\n").getBytes("CP850"));
-
-            // Restablecer
-            out.write(new byte[]{0x1B, 0x45, 0x00});
-            out.write(new byte[]{0x1D, 0x21, 0x00});
-            out.write(new byte[]{0x1B, 0x61, 0x00}); // Izquierda
-
-            // 5. Formas de Pago
-            out.write("\n".getBytes("CP850"));
-            out.write(new byte[]{0x1B, 0x45, 0x01}); // Negrita ON
-            out.write("FORMAS DE PAGO\n".getBytes("CP850"));
-            out.write(new byte[]{0x1B, 0x45, 0x00}); // Negrita OFF
-            
-            out.write((padRight("TIPO", 24) + padLeft("MONTO", 24) + "\n").getBytes("CP850"));
-            if (order.getPayments() != null && !order.getPayments().isEmpty()) {
-                for (PaymentDTO payment : order.getPayments()) {
-                    String method = translateMethod(payment.getMethod().name());
-                    String amount = amountPlain(payment.getAmount());
-                    out.write((padRight(method, 24) + padLeft(amount, 24) + "\n").getBytes("CP850"));
-                }
-            } else {
-                out.write((padRight("—", 24) + padLeft("—", 24) + "\n").getBytes("CP850"));
-            }
-
-            out.write((getSeparator() + "\n").getBytes("CP850"));
-
-            // 6. Metadata
-            String registrar = (order.getUserName() != null && !order.getUserName().isBlank())
-                    ? order.getUserName().trim()
-                    : "—";
-            ZonedDateTime impresoEn = ZonedDateTime.now(java.time.ZoneId.of("America/Lima"));
-            String fFecha = impresoEn.format(DateTimeFormatter.ofPattern("dd/MM/yyyy"));
-            String fHora = impresoEn.format(DateTimeFormatter.ofPattern("HH:mm:ss"));
-
-            out.write(("Usu. reg.: " + registrar + "\n").getBytes("CP850"));
-            out.write(("Fec. imp.: " + fFecha + "\n").getBytes("CP850"));
-            out.write(("Hor. imp.: " + fHora + "\n").getBytes("CP850"));
-
-            out.write((getSeparator() + "\n").getBytes("CP850"));
-
-            // 7. Footer (Centrado, Salto de líneas, apertura de cajón y corte)
-            out.write(new byte[]{0x1B, 0x61, 0x01}); // Centrado
-            out.write("Gracias por su preferencia\n\n\n\n\n".getBytes("CP850"));
-
-            // Apertura de cajón monedero (Drawer kick-out)
+            // Apertura de cajón monedero y corte de papel
             out.write(new byte[]{0x1B, 0x70, 0x00, 0x19, (byte) 0xFA});
-
-            // Corte de papel completo (Paper Cut)
             out.write(new byte[]{0x1D, 0x56, 0x42, 0x00});
 
             out.flush();
@@ -245,93 +190,83 @@ public class EscPosPrintService {
         }
     }
 
-    private String getSeparator() {
-        return "-".repeat(48);
+    /** QR nativo de la ticketera (GS ( k). */
+    private void writeQr(ByteArrayOutputStream out, String data) throws Exception {
+        byte[] bytes = data.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        out.write(new byte[]{0x1D, 0x28, 0x6B, 0x04, 0x00, 0x31, 0x41, 0x32, 0x00}); // modelo 2
+        out.write(new byte[]{0x1D, 0x28, 0x6B, 0x03, 0x00, 0x31, 0x43, 0x05});       // tamaño de módulo
+        out.write(new byte[]{0x1D, 0x28, 0x6B, 0x03, 0x00, 0x31, 0x45, 0x31});       // corrección M
+        int len = bytes.length + 3;
+        out.write(new byte[]{0x1D, 0x28, 0x6B, (byte) (len % 256), (byte) (len / 256), 0x31, 0x50, 0x30});
+        out.write(bytes);
+        out.write(new byte[]{0x1D, 0x28, 0x6B, 0x03, 0x00, 0x31, 0x51, 0x30});       // imprimir
     }
 
-    private String buildDestinoLine(ShippingAddressDTO ship) {
-        String city = ship.getCity() != null ? ship.getCity().trim() : "";
-        String addr = ship.getAddress() != null ? ship.getAddress().trim() : "";
-        if (city.isEmpty() && addr.isEmpty()) {
-            return null;
-        }
-        if (!city.isEmpty() && !addr.isEmpty()) {
-            return city + " — " + addr;
-        }
-        return city.isEmpty() ? addr : city;
+    // ── Utilidades de texto ──────────────────────────────────────────────────
+
+    private static void line(ByteArrayOutputStream out, String text) throws Exception {
+        out.write((text + "\n").getBytes(CP850));
     }
 
-    private List<String> formatItemRow(String cant, String desc, String pUnit, String total) {
-        int cantWidth = 5;
-        int descWidth = 23;
-        int pUnitWidth = 10;
-        int totalWidth = 10;
-
-        List<String> descLines = wrapText(desc, descWidth);
-        List<String> rows = new ArrayList<>();
-
-        String cantPart = padRight(cant, cantWidth);
-        String descPart = padRight(descLines.isEmpty() ? "" : descLines.get(0), descWidth);
-        String pUnitPart = padLeft(pUnit, pUnitWidth);
-        String totalPart = padLeft(total, totalWidth);
-        rows.add(cantPart + descPart + pUnitPart + totalPart);
-
-        for (int i = 1; i < descLines.size(); i++) {
-            String emptyCant = " ".repeat(cantWidth);
-            String emptyPrices = " ".repeat(pUnitWidth + totalWidth);
-            rows.add(emptyCant + padRight(descLines.get(i), descWidth) + emptyPrices);
-        }
-
-        return rows;
+    /** Etiqueta a la izquierda y valor a la derecha, ocupando las 48 columnas. */
+    private static void kv(ByteArrayOutputStream out, String label, String value) throws Exception {
+        String right = ": " + value;
+        int space = Math.max(1, COLS - label.length() - right.length());
+        line(out, label + " ".repeat(space) + right);
     }
 
-    private List<String> wrapText(String text, int width) {
+    private static String boxLine(String text) {
+        int inner = COLS - 2;
+        String t = text.length() > inner ? text.substring(0, inner) : text;
+        int left = (inner - t.length()) / 2;
+        return "|" + " ".repeat(left) + t + " ".repeat(inner - t.length() - left) + "|";
+    }
+
+    private static String separator() {
+        return "-".repeat(COLS);
+    }
+
+    private static List<String> wrap(String text, int width) {
         List<String> lines = new ArrayList<>();
         if (text == null || text.isEmpty()) {
             lines.add("");
             return lines;
         }
-
-        int index = 0;
-        while (index < text.length()) {
-            int end = Math.min(index + width, text.length());
-            lines.add(text.substring(index, end));
-            index = end;
+        StringBuilder current = new StringBuilder();
+        for (String word : text.split(" ")) {
+            while (word.length() > width) {
+                if (current.length() > 0) {
+                    lines.add(current.toString());
+                    current.setLength(0);
+                }
+                lines.add(word.substring(0, width));
+                word = word.substring(width);
+            }
+            if (current.length() == 0) {
+                current.append(word);
+            } else if (current.length() + 1 + word.length() <= width) {
+                current.append(' ').append(word);
+            } else {
+                lines.add(current.toString());
+                current.setLength(0);
+                current.append(word);
+            }
         }
+        if (current.length() > 0) lines.add(current.toString());
         return lines;
     }
 
-    private String padRight(String text, int width) {
-        if (text == null) text = "";
-        if (text.length() >= width) {
-            return text.substring(0, width);
-        }
-        return text + " ".repeat(width - text.length());
+    private static String padRight(String text, int width) {
+        String t = text == null ? "" : text;
+        return t.length() >= width ? t.substring(0, width) : t + " ".repeat(width - t.length());
     }
 
-    private String padLeft(String text, int width) {
-        if (text == null) text = "";
-        if (text.length() >= width) {
-            return text.substring(0, width);
-        }
-        return " ".repeat(width - text.length()) + text;
+    private static String padLeft(String text, int width) {
+        String t = text == null ? "" : text;
+        return t.length() >= width ? t.substring(0, width) : " ".repeat(width - t.length()) + t;
     }
 
-    private String amountPlain(BigDecimal value) {
-        if (value == null) {
-            return "0.00";
-        }
-        return String.format("%.2f", value);
-    }
-
-    private String translateMethod(String method) {
-        return switch (method) {
-            case "CASH"     -> "Efectivo";
-            case "YAPE"     -> "Yape";
-            case "PLIN"     -> "Plin";
-            case "TRANSFER" -> "Transferencia";
-            case "CARD"     -> "Tarjeta";
-            default         -> method;
-        };
+    private static String money(BigDecimal value) {
+        return value == null ? "0.00" : String.format("%.2f", value);
     }
 }

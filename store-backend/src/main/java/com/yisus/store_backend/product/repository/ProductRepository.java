@@ -39,4 +39,22 @@ public interface ProductRepository extends JpaRepository<Product, Long> {
 
     @Query("SELECT p.category.id, COUNT(p) FROM Product p WHERE p.category.id IN :ids AND p.isActive = true GROUP BY p.category.id")
     List<Object[]> countProductsGroupedByCategoryIds(@Param("ids") Collection<Long> ids);
+
+    boolean existsBySku(String sku);
+
+    Optional<Product> findBySku(String sku);
+
+    /** Dashboard: productos activos con stock ≤ su stock mínimo. */
+    @Query("SELECT p FROM Product p WHERE p.stock <= p.minStock AND p.isActive = true ORDER BY p.stock ASC, p.name ASC")
+    List<Product> findLowStockWithDetails();
+
+    @Query("SELECT COUNT(p) FROM Product p WHERE p.stock <= p.minStock AND p.isActive = true")
+    int countLowStock();
+
+    @Query("SELECT COALESCE(SUM(p.stock), 0) FROM Product p WHERE p.category.id = :categoryId AND p.isActive = true")
+    long sumStockByCategoryId(@Param("categoryId") Long categoryId);
+
+    /** Por categoría: suma de stock (una sola pasada por lista de categorías). */
+    @Query("SELECT p.category.id, COALESCE(SUM(p.stock), 0) FROM Product p WHERE p.category.id IN :ids AND p.isActive = true GROUP BY p.category.id")
+    List<Object[]> stockGroupedByCategoryIds(@Param("ids") Collection<Long> ids);
 }

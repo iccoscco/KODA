@@ -25,6 +25,8 @@ import {
 import { useCreateUser } from "../hooks/usersHooks";
 import { RoleService } from "@/features/roles/services/roles.service";
 import { Role } from "@/features/roles/types/rolesTypes";
+import SedeField from "@/features/sedes/components/SedeField";
+import { useAuthStore } from "@/store/auth.store";
 
 interface CreateUserProps {
     open: boolean;
@@ -39,13 +41,15 @@ export default function CreateUser({ open, onClose, onSuccess }: CreateUserProps
     const [email, setEmail]     = useState("");
     const [password, setPassword] = useState("");
     const [roleId, setRoleId]   = useState<number | "">("");
+    const [sedeId, setSedeId]   = useState<number | "">("");
+    const isSuperAdmin = useAuthStore((s) => !!s.user?.superAdmin);
 
     const [roles, setRoles]           = useState<Role[]>([]);
     const [loadingRoles, setLoadingRoles] = useState(false);
 
     useEffect(() => {
         if (!open) return;
-        setName(""); setEmail(""); setPassword(""); setRoleId("");
+        setName(""); setEmail(""); setPassword(""); setRoleId(""); setSedeId("");
         setLoadingRoles(true);
         RoleService.getAllRoles()
             .then((res) => setRoles(res.filter((r) => r.isActive)))
@@ -57,11 +61,15 @@ export default function CreateUser({ open, onClose, onSuccess }: CreateUserProps
 
     const handleSubmit = async () => {
         if (!name.trim() || !email.trim() || !password.trim() || roleId === "") return;
-        const result = await createUser({ name: name.trim(), email: email.trim(), password, roleId: roleId as number });
+        if (isSuperAdmin && sedeId === "") return;
+        const result = await createUser({
+            name: name.trim(), email: email.trim(), password, roleId: roleId as number,
+            ...(sedeId !== "" ? { sedeId: sedeId as number } : {}),
+        });
         if (result) { onSuccess(); handleClose(); }
     };
 
-    const isValid = name.trim() && email.trim() && password.trim() && roleId !== "";
+    const isValid = name.trim() && email.trim() && password.trim() && roleId !== "" && (!isSuperAdmin || sedeId !== "");
 
     return (
         <Dialog
@@ -124,6 +132,7 @@ export default function CreateUser({ open, onClose, onSuccess }: CreateUserProps
                             <MenuItem key={r.id} value={r.id}>{r.name}</MenuItem>
                         ))}
                     </TextField>
+                    <SedeField open={open} value={sedeId} onChange={setSedeId} preselect />
                 </Box>
             </DialogContent>
 

@@ -7,8 +7,7 @@ import com.yisus.store_backend.dashboard.dto.RegisterSalesDTO;
 import com.yisus.store_backend.dashboard.dto.SellerSalesDTO;
 import com.yisus.store_backend.dashboard.service.DashboardService;
 import com.yisus.store_backend.order.repository.OrderRepository;
-import com.yisus.store_backend.product.model.ProductVariant;
-import com.yisus.store_backend.product.repository.ProductVariantRepository;
+import com.yisus.store_backend.product.repository.ProductRepository;
 import com.yisus.store_backend.product.repository.StockMovementRepository;
 import com.yisus.store_backend.product.dto.StockMovementDTO;
 import com.yisus.store_backend.product.model.StockMovement;
@@ -19,7 +18,6 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.stream.Collectors;
 
@@ -29,7 +27,7 @@ public class DashboardServiceImpl implements DashboardService {
 
 
     private final OrderRepository          orderRepository;
-    private final ProductVariantRepository productVariantRepository;
+    private final ProductRepository       productRepository;
     private final CashOpeningRepository    cashOpeningRepository;
     private final StockMovementRepository  stockMovementRepository;
 
@@ -44,7 +42,7 @@ public class DashboardServiceImpl implements DashboardService {
         Object[] todayRow = (!todayRows.isEmpty()) ? todayRows.get(0) : new Object[]{0L, BigDecimal.ZERO};
         BigDecimal monthSales = orderRepository.getMonthSales(startOfMonth);
         long openSessions  = cashOpeningRepository.countByIsActiveTrue();
-        int lowStockCount  = productVariantRepository.countLowStock();
+        int lowStockCount  = productRepository.countLowStock();
 
         return DashboardSummaryDTO.builder()
                 .todayOrders(todayRow[0] != null ? ((Number) todayRow[0]).intValue() : 0)
@@ -82,22 +80,14 @@ public class DashboardServiceImpl implements DashboardService {
     @Override
     @Transactional(readOnly = true)
     public List<LowStockAlertDTO> getLowStockAlerts() {
-        return productVariantRepository.findLowStockWithDetails().stream()
-                .map(pv -> {
-                    List<String> parts = new ArrayList<>();
-                    if (pv.getColor() != null) parts.add(pv.getColor().getName());
-                    if (pv.getSize()  != null) parts.add(pv.getSize().getName());
-                    String variantDesc = parts.isEmpty() ? "—" : String.join(" / ", parts);
-
-                    return LowStockAlertDTO.builder()
-                            .variantId(pv.getId())
-                            .productName(pv.getProduct().getName())
-                            .variantDescription(variantDesc)
-                            .stock(pv.getStock())
-                            .minStock(pv.getMinStock())
-                            .sku(pv.getSku())
-                            .build();
-                })
+        return productRepository.findLowStockWithDetails().stream()
+                .map(p -> LowStockAlertDTO.builder()
+                        .productId(p.getId())
+                        .productName(p.getName())
+                        .stock(p.getStock())
+                        .minStock(p.getMinStock() != null ? p.getMinStock() : 0)
+                        .sku(p.getSku())
+                        .build())
                 .collect(Collectors.toList());
     }
 

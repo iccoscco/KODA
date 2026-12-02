@@ -68,9 +68,11 @@ export default function Sidebar({ collapsed = false, onMobileClose }: SidebarPro
         }
     };
 
-    const visibleItems = _hasHydrated
+    const isSuperAdmin = useAuthStore((s) => !!s.user?.superAdmin);
+    const visibleItems = (_hasHydrated
         ? navItems.filter((item) => !item.permission || hasPermission(item.permission))
-        : navItems.filter((item) => !item.permission);
+        : navItems.filter((item) => !item.permission))
+        .filter((item) => !item.superAdminOnly || (_hasHydrated && isSuperAdmin));
 
     return (
         <Box

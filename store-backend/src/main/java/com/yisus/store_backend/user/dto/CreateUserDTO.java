@@ -34,4 +34,7 @@ public class CreateUserDTO {
     @Schema(description = "User role ID", example = "1", requiredMode = Schema.RequiredMode.REQUIRED)
     @NotNull(message = "Role ID is required")
     private Long roleId;
+
+    @Schema(description = "Sede del usuario. El superadmin la elige; un administrador de sede solo puede crear en la suya.", example = "1")
+    private Long sedeId;
 }

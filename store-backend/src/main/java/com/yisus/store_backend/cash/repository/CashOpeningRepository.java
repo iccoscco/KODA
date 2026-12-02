@@ -44,6 +44,7 @@ public interface CashOpeningRepository extends JpaRepository<CashOpening, Long> 
                     FROM cash_openings co
                     INNER JOIN cash_register cr ON cr.id = co.cash_register_id
                     WHERE (:registerId IS NULL OR cr.id = :registerId)
+                      AND (:sedeId = -1 OR cr.sede_id = :sedeId)
                       AND (:sessionId IS NULL OR co.id = :sessionId)
                       AND (NOT COALESCE(:filterOpenedFrom, false) OR co.opened_at >= :openedFromStart)
                       AND (NOT COALESCE(:filterOpenedTo, false) OR co.opened_at < :openedToEndExclusive)
@@ -68,6 +69,7 @@ public interface CashOpeningRepository extends JpaRepository<CashOpening, Long> 
                     FROM cash_openings co
                     INNER JOIN cash_register cr ON cr.id = co.cash_register_id
                     WHERE (:registerId IS NULL OR cr.id = :registerId)
+                      AND (:sedeId = -1 OR cr.sede_id = :sedeId)
                       AND (:sessionId IS NULL OR co.id = :sessionId)
                       AND (NOT COALESCE(:filterOpenedFrom, false) OR co.opened_at >= :openedFromStart)
                       AND (NOT COALESCE(:filterOpenedTo, false) OR co.opened_at < :openedToEndExclusive)
@@ -89,6 +91,7 @@ public interface CashOpeningRepository extends JpaRepository<CashOpening, Long> 
             nativeQuery = true)
     Page<CashOpening> findSessionHistoryPaginatedFiltered(
             @Param("registerId") Long registerId,
+            @Param("sedeId") Long sedeId,
             @Param("sessionId") Long sessionId,
             @Param("filterOpenedFrom") boolean filterOpenedFrom,
             @Param("openedFromStart") LocalDateTime openedFromStart,

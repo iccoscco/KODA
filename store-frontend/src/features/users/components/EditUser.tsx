@@ -30,6 +30,8 @@ import { useUpdateUser, useAdminChangePassword, useGetUserById } from "../hooks/
 import { User } from "../types/usersTypes";
 import { RoleService } from "@/features/roles/services/roles.service";
 import { Role } from "@/features/roles/types/rolesTypes";
+import SedeField from "@/features/sedes/components/SedeField";
+import { useAuthStore } from "@/store/auth.store";
 import { useHasPermission } from "@/shared/hooks/usePermission";
 import { PERMISSIONS } from "@/shared/config/permissions";
 import InlineLoading from "@/shared/components/InlineLoading";
@@ -50,6 +52,8 @@ export default function EditUser({ open, user, onClose, onSuccess }: EditUserPro
     const [name, setName]               = useState("");
     const [email, setEmail]             = useState("");
     const [roleId, setRoleId]           = useState<number | "">("");
+    const [sedeId, setSedeId]           = useState<number | "">("");
+    const isSuperAdmin = useAuthStore((s) => !!s.user?.superAdmin);
     const [newPassword, setNewPassword] = useState("");
     const [showPassword, setShowPassword] = useState(false);
 
@@ -70,6 +74,7 @@ export default function EditUser({ open, user, onClose, onSuccess }: EditUserPro
 
         setName(source.name ?? "");
         setEmail(source.email ?? "");
+        setSedeId(source.sedeId ?? "");
 
         setLoadingRoles(true);
         RoleService.getAllRoles()
@@ -88,7 +93,10 @@ export default function EditUser({ open, user, onClose, onSuccess }: EditUserPro
     const handleSubmit = async () => {
         if (!user || !name.trim() || !email.trim() || roleId === "") return;
 
-        const updated = await updateUser(Number(user.id), { name: name.trim(), email: email.trim(), roleId: roleId as number });
+        const updated = await updateUser(Number(user.id), {
+            name: name.trim(), email: email.trim(), roleId: roleId as number,
+            ...(isSuperAdmin && sedeId !== "" ? { sedeId: sedeId as number } : {}),
+        });
         if (!updated) return;
 
         if (canChangePassword && newPassword.trim()) {
@@ -160,6 +168,7 @@ export default function EditUser({ open, user, onClose, onSuccess }: EditUserPro
                                 <MenuItem key={r.id} value={r.id}>{r.name}</MenuItem>
                             ))}
                         </TextField>
+                        <SedeField open={open} value={sedeId} onChange={setSedeId} />
 
                         {canChangePassword && (
                             <>

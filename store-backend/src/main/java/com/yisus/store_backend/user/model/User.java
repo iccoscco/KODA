@@ -1,5 +1,6 @@
 package com.yisus.store_backend.user.model;
 
+import org.hibernate.annotations.Filter;
 import com.yisus.store_backend.role.model.Role;
 import jakarta.persistence.*;
 import lombok.AllArgsConstructor;
@@ -24,10 +25,17 @@ import java.util.ArrayList;
 @Builder
 @NoArgsConstructor
 @AllArgsConstructor
+@Filter(name = com.yisus.store_backend.sede.model.Sede.FILTER, condition = "(:sedeId = -1 OR sede_id = :sedeId OR sede_id IS NULL)")
 public class User implements UserDetails {
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
+
+    /** Sede a la que pertenece. Null solo para el SUPERADMIN (ve todas). */
+    @ManyToOne(fetch = FetchType.EAGER)
+    @JoinColumn(name = "sede_id")
+    private com.yisus.store_backend.sede.model.Sede sede;
+
 
     @Column(nullable = false)
     private String name;

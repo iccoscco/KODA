@@ -31,6 +31,7 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 import java.util.List;
 import org.springframework.web.bind.WebDataBinder;
+import org.springframework.web.multipart.MultipartFile;
 
 @RestController
 @RequestMapping("/products")
@@ -47,7 +48,7 @@ public class ProductController {
         binder.setAllowedFields(
                 "name", "purchasePrice", "salePrice",
                 "discountPercentage", "discountStart", "discountEnd",
-                "isFeatured", "categoryId", "minStock"
+                "isFeatured", "categoryId", "minStock", "stock", "sku"
         );
     }
 
@@ -147,5 +148,48 @@ public class ProductController {
         productService.getProductById(id); // throws exception if not found
         List<StockMovementDTO> movements = stockMovementService.getMovementsByProductId(id);
         return ResponseEntity.ok(movements);
+    }
+
+    @PutMapping("/{id}/stock")
+    @PreAuthorize("hasAuthority('products.update')")
+    @Operation(summary = "Set stock", description = "Sets the product stock to an exact value")
+    public ResponseEntity<ProductDTO> updateStock(@PathVariable Long id, @RequestParam Integer stock) {
+        return ResponseEntity.ok(productService.updateStock(id, stock));
+    }
+
+    @PutMapping("/{id}/stock/add")
+    @PreAuthorize("hasAuthority('products.update')")
+    @Operation(summary = "Add stock")
+    public ResponseEntity<ProductDTO> addStock(@PathVariable Long id, @RequestParam Integer quantity) {
+        return ResponseEntity.ok(productService.addStock(id, quantity));
+    }
+
+    @PutMapping("/{id}/stock/subtract")
+    @PreAuthorize("hasAuthority('products.update')")
+    @Operation(summary = "Subtract stock")
+    public ResponseEntity<ProductDTO> subtractStock(@PathVariable Long id, @RequestParam Integer quantity) {
+        return ResponseEntity.ok(productService.subtractStock(id, quantity));
+    }
+
+    @PostMapping(value = "/{id}/images", consumes = "multipart/form-data")
+    @PreAuthorize("hasAuthority('products.update')")
+    @Operation(summary = "Upload product images",
+               description = "If the product had no images yet, the first file becomes the main image; otherwise use PATCH /products/images/{imageId}/main.")
+    public ResponseEntity<ProductDTO> uploadImages(@PathVariable Long id,
+                                                   @RequestParam("files") MultipartFile[] files) {
+        return ResponseEntity.ok(productService.uploadImages(id, files));
+    }
+
+    @DeleteMapping("/images/{imageId}")
+    @PreAuthorize("hasAuthority('products.update')")
+    public ResponseEntity<MessageResponse> deleteImage(@PathVariable Long imageId) {
+        productService.deleteProductImage(imageId);
+        return ResponseEntity.ok(new MessageResponse("Product image deleted successfully"));
+    }
+
+    @PatchMapping("/images/{imageId}/main")
+    @PreAuthorize("hasAuthority('products.update')")
+    public ResponseEntity<ProductDTO> setMainImage(@PathVariable Long imageId) {
+        return ResponseEntity.ok(productService.setMainProductImage(imageId));
     }
 }

@@ -34,6 +34,8 @@ import java.util.stream.Collectors;
 public class UserServiceImpl implements UserService{
     private final UserRepository userRepository;
     private final RoleRepository roleRepository;
+    private final com.yisus.store_backend.sede.context.SedeContext sedeContext;
+    private final com.yisus.store_backend.sede.repository.SedeRepository sedeRepository;
     private final PasswordEncoder passwordEncoder;
 
     @Override
@@ -83,6 +85,7 @@ public class UserServiceImpl implements UserService{
     public UserDTO createUser(CreateUserDTO request){
         Role role = roleRepository.findById(request.getRoleId())
                 .orElseThrow(() -> new RuntimeException("Role not found"));
+        com.yisus.store_backend.sede.model.Sede sede = resolveSedeForUser(request.getSedeId());
 
         // Si ya existe un usuario con ese email, decidir según su estado:
         // - Activo   -> duplicado real, rechazar.
@@ -98,6 +101,7 @@ public class UserServiceImpl implements UserService{
             existing.setName(request.getName());
             existing.setPassword(passwordEncoder.encode(request.getPassword()));
             existing.setRole(role);
+            existing.setSede(sede);
             existing.setIsActive(true);
             existing.setTokenVersion((existing.getTokenVersion() == null ? 0L : existing.getTokenVersion()) + 1L);
             User reactivated = userRepository.save(existing);
@@ -111,6 +115,7 @@ public class UserServiceImpl implements UserService{
                 .email(request.getEmail())
                 .password(passwordEncoder.encode(request.getPassword()))
                 .role(role)
+                .sede(sede)
                 .isActive(true)
                 .build();
         userRepository.save(user);
@@ -142,6 +147,17 @@ public class UserServiceImpl implements UserService{
             Role role = roleRepository.findById(request.getRoleId())
                     .orElseThrow(() -> new RuntimeException("Role not found"));
             user.setRole(role);
+        }
+
+        if (request.getSedeId() != null
+                && (user.getSede() == null || !request.getSedeId().equals(user.getSede().getId()))) {
+            if (!sedeContext.isSuperAdmin()) {
+                throw new IllegalArgumentException("Solo el superadmin puede cambiar la sede de un usuario.");
+            }
+            if (com.yisus.store_backend.sede.context.SedeContext.isSuperAdmin(user)) {
+                throw new IllegalArgumentException("El superadmin no se asigna a una sede.");
+            }
+            user.setSede(resolveSedeForUser(request.getSedeId()));
         }
 
         userRepository.save(user);
@@ -297,6 +313,23 @@ public class UserServiceImpl implements UserService{
         log.info("Password reset by admin for user: {} (tokenVersion -> {})", user.getEmail(), user.getTokenVersion());
     }
 
+    /**
+     * Sede de un usuario nuevo o editado. El superadmin elige cualquier sede activa
+     * (por defecto la del selector); un administrador de sede siempre crea en la suya.
+     */
+    private com.yisus.store_backend.sede.model.Sede resolveSedeForUser(Long requestedSedeId) {
+        if (!sedeContext.isSuperAdmin()) {
+            return sedeContext.requireSede();
+        }
+        Long id = requestedSedeId != null ? requestedSedeId : sedeContext.currentSedeId();
+        if (id == null) {
+            throw new IllegalArgumentException("Elige la sede del usuario.");
+        }
+        return sedeRepository.findById(id)
+                .filter(x -> Boolean.TRUE.equals(x.getIsActive()))
+                .orElseThrow(() -> new IllegalArgumentException("La sede elegida no existe o está inactiva."));
+    }
+
     public UserDTO mapToDTO(User user){
         List<String> permissions = user.getRole() != null
                 ? user.getRole().getPermissions().stream()
@@ -313,6 +346,9 @@ public class UserServiceImpl implements UserService{
                 .role(user.getRole() != null ? user.getRole().getName() : null)
                 .permissions(permissions)
                 .permissionsCount(permissions.size())
+                .sedeId(user.getSede() != null ? user.getSede().getId() : null)
+                .sedeNombre(user.getSede() != null ? user.getSede().getNombre() : null)
+                .superAdmin(com.yisus.store_backend.sede.context.SedeContext.isSuperAdmin(user))
                 .isActive(user.getIsActive())
                 .createdAt(user.getCreatedAt())
                 .updatedAt(user.getUpdatedAt())

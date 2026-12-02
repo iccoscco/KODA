@@ -1,0 +1,16 @@
+{
+    "name": "koda/sunat-service",
+    "description": "Servicio interno de facturación electrónica SUNAT (Greenter) para KODA",
+    "type": "project",
+    "require": {
+        "php": ">=8.1",
+        "ext-soap": "*",
+        "ext-zip": "*",
+        "ext-openssl": "*",
+        "greenter/lite": "^5.2"
+    },
+    "autoload": {
+        "psr-4": { "Koda\\Sunat\\": "src/" }
+    },
+    "config": { "sort-packages": true }
+}

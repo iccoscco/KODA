@@ -1,6 +1,7 @@
 package com.yisus.store_backend.order.dto;
 
 import com.yisus.store_backend.order.model.Order;
+import com.yisus.store_backend.sunat.dto.ComprobanteDTO;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
@@ -25,6 +26,12 @@ public class OrderDTO {
     private ShippingAddressDTO shippingAddress;
     /** Caja donde se registró el ingreso (punto de venta). */
     private Long cashRegisterId;
+    /** Sede de la venta. */
+    private Long sedeId;
+    private String sedeNombre;
+    private String sedeDireccion;
+    /** Comprobante asociado (recibo, boleta o factura). */
+    private ComprobanteDTO comprobante;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
 }

@@ -1,7 +1,6 @@
 package com.yisus.store_backend.product.bootstrap;
 
 import com.yisus.store_backend.product.model.Product;
-import com.yisus.store_backend.product.model.ProductVariant;
 import com.yisus.store_backend.product.model.StockMovement;
 import com.yisus.store_backend.product.model.StockMovement.MovementType;
 import com.yisus.store_backend.product.repository.StockMovementRepository;
@@ -34,18 +33,16 @@ public class StockMovementCostBackfill implements ApplicationRunner {
 
         int updated = 0;
         for (StockMovement movement : movements) {
-            ProductVariant variant = movement.getProductVariant();
-            if (variant == null) {
+            Product product = movement.getProduct();
+            if (product == null) {
                 continue;
             }
 
             BigDecimal unitCost = BigDecimal.ZERO;
             if (movement.getType() == MovementType.INPUT) {
-                unitCost = variant.getPurchasePrice() != null ? variant.getPurchasePrice() :
-                           (variant.getProduct() != null ? variant.getProduct().getPurchasePrice() : BigDecimal.ZERO);
+                unitCost = product.getPurchasePrice() != null ? product.getPurchasePrice() : BigDecimal.ZERO;
             } else {
-                unitCost = variant.getSalePrice() != null ? variant.getSalePrice() :
-                           (variant.getProduct() != null ? variant.getProduct().getSalePrice() : BigDecimal.ZERO);
+                unitCost = product.getSalePrice() != null ? product.getSalePrice() : BigDecimal.ZERO;
             }
 
             movement.setUnitCost(unitCost);

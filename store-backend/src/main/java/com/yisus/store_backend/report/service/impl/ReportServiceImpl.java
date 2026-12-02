@@ -12,9 +12,7 @@ import com.yisus.store_backend.order.model.Order;
 import com.yisus.store_backend.order.model.Payment;
 import com.yisus.store_backend.order.repository.OrderRepository;
 import com.yisus.store_backend.product.model.Product;
-import com.yisus.store_backend.product.model.ProductVariant;
 import com.yisus.store_backend.product.repository.ProductRepository;
-import com.yisus.store_backend.product.repository.ProductVariantRepository;
 import com.yisus.store_backend.report.dto.ProductReportRowDTO;
 import com.yisus.store_backend.report.service.ReportService;
 import com.yisus.store_backend.storeconfig.service.StoreConfigService;
@@ -72,7 +70,6 @@ public class ReportServiceImpl implements ReportService {
     private final CashOutflowRepository    cashOutflowRepository;
     private final OrderRepository          orderRepository;
     private final ProductRepository        productRepository;
-    private final ProductVariantRepository productVariantRepository;
     private final StoreConfigService       storeConfigService;
 
     // ── Datos JSON ────────────────────────────────────────────────────────────
@@ -348,15 +345,15 @@ public class ReportServiceImpl implements ReportService {
                     "REPORTE DE PRODUCTOS Y STOCK",
                     buildProductFiltersLabel(categoryId, status, stockFilter));
 
-            float[] cols = {25f, 130f, 90f, 90f, 55f, 60f, 65f};
+            float[] cols = {25f, 150f, 110f, 90f, 60f, 70f};
             PdfPTable table = new PdfPTable(cols);
             table.setTotalWidth(cw);
             table.setLockedWidth(true);
             table.setSpacingBefore(6f);
 
-            String[] headers = {"#", "Producto", "Categoría", "P. Venta", "Variantes", "Stock", "Estado"};
+            String[] headers = {"#", "Producto", "Categoría", "P. Venta", "Stock", "Estado"};
             int[] hAligns = {Element.ALIGN_CENTER, Element.ALIGN_LEFT, Element.ALIGN_LEFT,
-                             Element.ALIGN_RIGHT, Element.ALIGN_CENTER,
+                             Element.ALIGN_RIGHT,
                              Element.ALIGN_CENTER, Element.ALIGN_CENTER};
             for (int i = 0; i < headers.length; i++) {
                 addHdrCell(table, headers[i], fHdr, hAligns[i]);
@@ -368,8 +365,7 @@ public class ReportServiceImpl implements ReportService {
                 addDataCell(table, String.valueOf(idx++),               fNormal, Element.ALIGN_CENTER, bg);
                 addDataCell(table, nvl(p.getName()),                    fNormal, Element.ALIGN_LEFT,   bg);
                 addDataCell(table, nvl(p.getCategoryName()),            fNormal, Element.ALIGN_LEFT,   bg);
-                addDataCell(table, formatPriceRange(p),                 fNormal, Element.ALIGN_RIGHT,  bg);
-                addDataCell(table, String.valueOf(p.getVariantCount()), fNormal, Element.ALIGN_CENTER, bg);
+                addDataCell(table, currency(p.getSalePrice()),          fNormal, Element.ALIGN_RIGHT,  bg);
                 addDataCell(table, String.valueOf(p.getTotalStock()),   fNormal, Element.ALIGN_CENTER, bg);
                 addDataCell(table, Boolean.TRUE.equals(p.getIsActive()) ? "Activo" : "Inactivo",
                         fNormal, Element.ALIGN_CENTER, bg);
@@ -429,31 +425,14 @@ public class ReportServiceImpl implements ReportService {
                 .collect(Collectors.toList());
         if (products.isEmpty()) return List.of();
 
-        List<Long> ids = products.stream().map(Product::getId).toList();
-        Map<Long, List<ProductVariant>> byProduct = productVariantRepository.findActiveByProductIdIn(ids)
-                .stream().collect(Collectors.groupingBy(pv -> pv.getProduct().getId()));
-
-        List<ProductReportRowDTO> rows = products.stream().map(p -> {
-            List<ProductVariant> variants = byProduct.getOrDefault(p.getId(), List.of());
-            int stock = variants.stream().mapToInt(ProductVariant::getStock).sum();
-
-            // Precio efectivo por variante: override de la variante, o fallback al producto.
-            List<BigDecimal> variantPrices = variants.stream()
-                    .map(v -> v.getSalePrice() != null ? v.getSalePrice() : p.getSalePrice())
-                    .filter(Objects::nonNull)
-                    .toList();
-            BigDecimal minPrice = variantPrices.stream().min(BigDecimal::compareTo).orElse(p.getSalePrice());
-            BigDecimal maxPrice = variantPrices.stream().max(BigDecimal::compareTo).orElse(p.getSalePrice());
-
-            return ProductReportRowDTO.builder()
+        List<ProductReportRowDTO> rows = products.stream().map(p ->
+                ProductReportRowDTO.builder()
                     .id(p.getId()).name(p.getName())
                     .categoryName(p.getCategory() != null ? p.getCategory().getName() : "—")
                     .salePrice(p.getSalePrice())
-                    .minVariantPrice(minPrice)
-                    .maxVariantPrice(maxPrice)
-                    .variantCount(variants.size()).totalStock(stock)
-                    .isActive(p.getIsActive()).build();
-        }).collect(Collectors.toList());
+                    .totalStock(p.getStock() != null ? p.getStock() : 0)
+                    .isActive(p.getIsActive()).build()
+        ).collect(Collectors.toList());
 
         if ("WITH_STOCK".equals(stockFilter))
             rows = rows.stream().filter(r -> r.getTotalStock() > 0).toList();
@@ -644,22 +623,6 @@ public class ReportServiceImpl implements ReportService {
 
     private String currency(BigDecimal v) {
         return v != null ? String.format("S/.%.2f", v) : "—";
-    }
-
-    /**
-     * Formatea el precio de un producto para el reporte considerando overrides por variante:
-     *   - Si las variantes tienen precios distintos → "S/.50.00 – S/.70.00"
-     *   - Si todas comparten precio (o no hay variantes) → "S/.50.00"
-     */
-    private String formatPriceRange(ProductReportRowDTO p) {
-        BigDecimal min = p.getMinVariantPrice();
-        BigDecimal max = p.getMaxVariantPrice();
-        if (min == null && max == null) return currency(p.getSalePrice());
-        if (min != null && max != null && min.compareTo(max) != 0) {
-            // Formato compacto: "S/.50.00 – 70.00" (sin repetir el símbolo de moneda).
-            return String.format("S/.%.2f – %.2f", min, max);
-        }
-        return currency(min != null ? min : max);
     }
 
     private BigDecimal safe(BigDecimal v) {

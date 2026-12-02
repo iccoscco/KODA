@@ -5,9 +5,7 @@ export interface Category {
     isActive: boolean;
     /** Cantidad de productos en la categoría (viene del API como productCount). */
     productCount: number;
-    /** Total de variantes de todos los productos de la categoría. */
-    variantCount: number;
-    /** Suma del stock de todas esas variantes (unidades). */
+    /** Suma del stock de los productos de la categoría (unidades). */
     totalStock: number;
     createdAt: string;
     updatedAt: string;

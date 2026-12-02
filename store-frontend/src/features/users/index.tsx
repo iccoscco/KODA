@@ -253,6 +253,7 @@ export default function Users() {
         { key: "name",  label: "Nombre",  width: 180 },
         { key: "email", label: "Correo",  width: 220 },
         { key: "role",  label: "Rol",     width: 140 },
+        { key: "sedeNombre", label: "Sede", width: 150, render: (row) => row.sedeNombre ?? "—" },
         {
             key: "permissionsCount",
             label: "Permisos",

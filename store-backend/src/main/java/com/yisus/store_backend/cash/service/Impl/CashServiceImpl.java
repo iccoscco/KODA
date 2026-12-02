@@ -33,6 +33,8 @@ public class CashServiceImpl implements CashService {
     private final OutflowReasonRepository outflowReasonRepository;
     private final OrderRepository orderRepository;
     private final CashOpeningRepository cashOpeningRepository;
+    private final com.yisus.store_backend.cash.service.CashRegisterSeriesService seriesService;
+    private final com.yisus.store_backend.sede.context.SedeContext sedeContext;
 
     @Override
     @Transactional(readOnly = true)
@@ -312,9 +314,11 @@ public class CashServiceImpl implements CashService {
     
     private CashRegister createInitialCashRegister() {
         CashRegister cashRegister = CashRegister.builder()
+                .sede(sedeContext.requireSede())
                 .name("Caja principal")
                 .balance(BigDecimal.ZERO)
                 .build();
+        seriesService.assignNext(cashRegister);
         return cashRegisterRepository.save(cashRegister);
     }
 

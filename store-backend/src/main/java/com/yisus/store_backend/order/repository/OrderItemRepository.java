@@ -11,8 +11,7 @@ import java.util.List;
 public interface OrderItemRepository extends JpaRepository<OrderItem, Long> {
 
     @Query("SELECT oi FROM OrderItem oi " +
-           "JOIN FETCH oi.productVariant pv " +
-           "JOIN FETCH pv.product " +
+           "JOIN FETCH oi.product " +
            "WHERE oi.purchasePrice IS NULL")
     List<OrderItem> findAllWithoutPurchasePrice();
 }

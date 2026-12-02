@@ -38,13 +38,45 @@ services:
       SPRINGDOC_ENABLED: ${SPRINGDOC_ENABLED}
       JPA_SHOW_SQL: ${JPA_SHOW_SQL}
       CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:3000}
+      SUNAT_SERVICE_URL: http://sunat-service:9090
+      SUNAT_SERVICE_TOKEN: ${SUNAT_SERVICE_TOKEN:-dev-token-cambiar}
+      SUNAT_FILES_DIR: /app/sunat-files
+      # Buscador de DNI/RUC: definir PERUAPI_KEY en .env (vacío = solo búsqueda local)
+      PERUAPI_KEY: ${PERUAPI_KEY:-}
+      PERUAPI_BASE_URL: ${PERUAPI_BASE_URL:-https://peruapi.com/api}
     volumes:
       - ./store-backend/uploads:/app/uploads
+      # XML y CDR de SUNAT: carpeta privada, nunca se sirve por HTTP.
+      - sunat_files:/app/sunat-files
     expose:
       - "8080"
     depends_on:
       - postgres
       - redis
+      - sunat-service
+    networks:
+      - store-network
+    restart: always
+
+  # Facturación electrónica SUNAT (Greenter). SOLO ambiente beta.
+  # Interno: sin puertos publicados; solo el backend lo alcanza por la red docker.
+  sunat-service:
+    build: ./sunat-service
+    container_name: store-sunat-service
+    environment:
+      SUNAT_ENV: beta
+      SUNAT_SERVICE_TOKEN: ${SUNAT_SERVICE_TOKEN:-dev-token-cambiar}
+      # Credenciales y empresa de PRUEBA por defecto (RUC 20000000001 / MODDATOS).
+      # Para cambiarlas defínelas en .env: SUNAT_RUC, SUNAT_SOL_USER, SUNAT_SOL_PASS, ...
+      SUNAT_RUC: ${SUNAT_RUC:-20000000001}
+      SUNAT_SOL_USER: ${SUNAT_SOL_USER:-MODDATOS}
+      SUNAT_SOL_PASS: ${SUNAT_SOL_PASS:-moddatos}
+      SUNAT_CERT_FILE: ${SUNAT_CERT_FILE:-LLAMAPECERTIFICADODEMO20203040_cert_out.pem}
+    volumes:
+      # Certificado digital (privado, fuera de la imagen y del repositorio).
+      - ./sunat-service/certs:/app/certs:ro
+    expose:
+      - "9090"
     networks:
       - store-network
     restart: always
@@ -109,6 +141,7 @@ services:
 
 volumes:
   postgres_data:
+  sunat_files:
   mysql_data:
 
 networks:

@@ -164,6 +164,7 @@ public class CashOpeningServiceImpl implements CashOpeningService {
         Pageable unsorted = PageRequest.of(page, size);
         return cashOpeningRepository.findSessionHistoryPaginatedFiltered(
                 cashRegisterId,
+                new com.yisus.store_backend.sede.context.SedeIdResolver().get(),
                 sessionId,
                 filterOpenedFrom,
                 openedFromStart,

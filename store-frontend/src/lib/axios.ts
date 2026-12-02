@@ -1,5 +1,6 @@
 import axios, { AxiosRequestConfig } from "axios";
 import { useAuthStore } from "@/store/auth.store";
+import { useSedeStore } from "@/store/sede.store";
 
 const api = axios.create({
     baseURL: process.env.NEXT_PUBLIC_APP_URL ?? "/api",
@@ -8,6 +9,17 @@ const api = axios.create({
         "Content-Type": "application/json",
         Accept: "application/json",
     },
+});
+
+// Multisede: el superadmin indica en cada petición la sede elegida en el selector.
+// (Para el resto de usuarios el backend ignora la cabecera y aplica su propia sede.)
+api.interceptors.request.use((config) => {
+    const user = useAuthStore.getState().user;
+    const sedeId = useSedeStore.getState().selectedSedeId;
+    if (user?.superAdmin && sedeId != null) {
+        config.headers.set("X-Sede-Id", String(sedeId));
+    }
+    return config;
 });
 
 /** Rutas que no deben disparar el flujo de refresh/logout. */

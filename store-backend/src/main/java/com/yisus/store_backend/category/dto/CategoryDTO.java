@@ -18,9 +18,7 @@ public class CategoryDTO {
     private Boolean isActive;
     /** Número de productos asociados a la categoría. */
     private Long productCount;
-    /** Total de variantes de todos los productos de la categoría. */
-    private Long variantCount;
-    /** Suma del campo stock de todas esas variantes (unidades en inventario). */
+    /** Suma del stock de los productos de la categoría (unidades en inventario). */
     private Long totalStock;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;

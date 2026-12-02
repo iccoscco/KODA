@@ -33,6 +33,10 @@ import {
 import { useTheme } from "@mui/material/styles";
 import useMediaQuery from "@mui/material/useMediaQuery";
 import PointOfSaleRoundedIcon       from "@mui/icons-material/PointOfSaleRounded";
+import ReceiptLongRoundedIcon       from "@mui/icons-material/ReceiptLongRounded";
+import ComprobantesPanel from "./components/ComprobantesPanel";
+import CashRegisterSeriesDialog from "./components/CashRegisterSeriesDialog";
+import EditRoundedIcon from "@mui/icons-material/EditRounded";
 import LockOpenRoundedIcon           from "@mui/icons-material/LockOpenRounded";
 import LockRoundedIcon               from "@mui/icons-material/LockRounded";
 import TrendingUpRoundedIcon         from "@mui/icons-material/TrendingUpRounded";
@@ -284,6 +288,12 @@ const SESSION_COLUMNS: CollapsibleColumn<CashSessionHistory>[] = [
 ];
 
 // ─── Main component ───────────────────────────────────────────────────────────
+/** Mensaje que devolvió el backend (ej. "Selecciona una sede..."), o el texto por defecto. */
+function apiMessage(err: unknown, fallback: string): string {
+    const data = (err as { response?: { data?: { message?: unknown } } })?.response?.data;
+    return typeof data?.message === "string" && data.message.trim() ? data.message : fallback;
+}
+
 export default function Cash() {
     const theme = useTheme();
     const isMdUp = useMediaQuery(theme.breakpoints.up("md"), { defaultMatches: true });
@@ -298,6 +308,7 @@ export default function Cash() {
     const [registersLoaded, setRegistersLoaded] = useState(false);
     const [selectedRegisterId, setSelectedRegisterId] = useState<number | "">("");
     const [newRegisterName, setNewRegisterName]     = useState("");
+    const [editingRegister, setEditingRegister]     = useState<CashRegisterRow | null>(null);
     const [creatingRegister, setCreatingRegister]     = useState(false);
     /** Saldo acumulado de la caja seleccionada (física). */
     const [globalBalance, setGlobalBalance] = useState<number | null>(null);
@@ -569,9 +580,9 @@ export default function Cash() {
             setNewRegisterName("");
             await loadRegisters();
             handleSelectRegister(row.id);
-            showSnack(`Caja "${row.name}" creada.`);
-        } catch {
-            showSnack("No se pudo crear la caja.", "error");
+            showSnack(`Caja "${row.name}" creada con las series ${row.serieBoleta} / ${row.serieFactura} / ${row.serieRecibo}.`);
+        } catch (err) {
+            showSnack(apiMessage(err, "No se pudo crear la caja."), "error");
         } finally {
             setCreatingRegister(false);
         }
@@ -591,8 +602,8 @@ export default function Cash() {
             setStatus(s);
             setInitialAmount("");
             showSnack("Caja abierta exitosamente.");
-        } catch {
-            showSnack("Error al abrir la caja.", "error");
+        } catch (err) {
+            showSnack(apiMessage(err, "Error al abrir la caja."), "error");
         } finally {
             setOpening(false);
         }
@@ -678,8 +689,8 @@ export default function Cash() {
             await Promise.all([loadGlobalBalance(), loadGlobalSummary()]);
             // Refresh history if already loaded
             if (tab === 1) loadHistory();
-        } catch {
-            showSnack("Error al cerrar la caja.", "error");
+        } catch (err) {
+            showSnack(apiMessage(err, "Error al cerrar la caja."), "error");
         } finally {
             setClosing(false);
         }
@@ -817,6 +828,25 @@ export default function Cash() {
                     {registers.length > 1 && selectedRegisterId === "" && (
                         <Alert severity="info">Selecciona una caja para ver el turno y el saldo.</Alert>
                     )}
+                    {(() => {
+                        const activa = registers.find((r) => r.id === selectedRegisterId);
+                        if (!activa) return null;
+                        return (
+                            <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }}>
+                                <Typography variant="body2" color="text.secondary">Series SUNAT de esta caja:</Typography>
+                                <Chip size="small" label={`Boleta ${activa.serieBoleta ?? "—"}`} />
+                                <Chip size="small" label={`Factura ${activa.serieFactura ?? "—"}`} />
+                                <Chip size="small" variant="outlined" label={`Recibo ${activa.serieRecibo ?? "—"}`} />
+                                {canCreateRegister && (
+                                    <Tooltip title="Editar nombre y series de la caja">
+                                        <IconButton size="small" onClick={() => setEditingRegister(activa)}>
+                                            <EditRoundedIcon fontSize="small" />
+                                        </IconButton>
+                                    </Tooltip>
+                                )}
+                            </Box>
+                        );
+                    })()}
                     {selectedId != null && canCreateSale && (
                         <Box sx={{ mt: 1.5 }}>
                             <Tooltip
@@ -894,6 +924,7 @@ export default function Cash() {
             <Tabs value={tab} onChange={(_, v) => setTab(v)} sx={{ mb: 3 }}>
                 <Tab label="Sesión actual" icon={<PointOfSaleRoundedIcon fontSize="small" />} iconPosition="start" />
                 <Tab label="Historial" icon={<HistoryRoundedIcon fontSize="small" />} iconPosition="start" />
+                <Tab label="Comprobantes SUNAT" icon={<ReceiptLongRoundedIcon fontSize="small" />} iconPosition="start" />
             </Tabs>
 
             {/* ── TAB 0: Sesión actual ──────────────────────────────────────── */}
@@ -1066,6 +1097,18 @@ export default function Cash() {
                     )}
                 </>
             )}
+
+            <CashRegisterSeriesDialog
+                register={editingRegister}
+                onClose={() => setEditingRegister(null)}
+                onSaved={(row) => {
+                    void loadRegisters();
+                    showSnack(`Caja "${row.name}": series ${row.serieBoleta} / ${row.serieFactura} / ${row.serieRecibo}.`);
+                }}
+            />
+
+            {/* ── TAB 2: Comprobantes electrónicos (SUNAT) ─────────────────── */}
+            {tab === 2 && <ComprobantesPanel />}
 
             {/* ── TAB 1: Historial ─────────────────────────────────────────── */}
             {tab === 1 && (

@@ -36,4 +36,7 @@ public class ProductUpdateDTO {
     private Long categoryId;
     @Min(value = 0, message = "Minimum stock cannot be negative")
     private Integer minStock;
+    @Min(value = 0, message = "Stock cannot be negative")
+    private Integer stock;
+    private String sku;
 }

@@ -36,6 +36,15 @@ public class UserDTO {
     @Schema(description = "Avatar URL", example = "/uploads/avatars/avatar_1.jpg")
     private String avatarUrl;
 
+    @Schema(description = "Sede del usuario (null = superadmin, todas las sedes)", example = "1")
+    private Long sedeId;
+
+    @Schema(description = "Nombre de la sede", example = "Sede Principal")
+    private String sedeNombre;
+
+    @Schema(description = "true si es SUPERADMIN (ve y administra todas las sedes)")
+    private Boolean superAdmin;
+
     @Schema(description = "User active status", example = "true")
     private Boolean isActive;
     

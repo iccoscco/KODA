@@ -40,7 +40,7 @@ public final class PermissionI18nEs {
         put("categories.read", "Ver categorías", "Permite listar y consultar categorías.");
         put("categories.update", "Editar categorías", "Permite modificar categorías.");
         put("categories.delete", "Eliminar categorías", "Permite eliminar categorías.");
-        put("products.create", "Crear productos", "Permite crear productos y variantes.");
+        put("products.create", "Crear productos", "Permite crear productos.");
         put("products.read", "Ver productos", "Permite listar y consultar el catálogo.");
         put("products.update", "Editar productos", "Permite modificar productos, precios e inventario.");
         put("products.delete", "Eliminar productos", "Permite eliminar productos del catálogo.");

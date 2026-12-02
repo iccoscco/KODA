@@ -40,8 +40,7 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
     @Query("SELECT DISTINCT o FROM Order o " +
            "LEFT JOIN FETCH o.user " +
            "LEFT JOIN FETCH o.orderItems oi " +
-           "LEFT JOIN FETCH oi.productVariant pv " +
-           "LEFT JOIN FETCH pv.product")
+           "LEFT JOIN FETCH oi.product")
     List<Order> findAllWithItems();
 
     // ── Dashboard ─────────────────────────────────────────────────────────────

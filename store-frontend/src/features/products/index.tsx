@@ -46,14 +46,9 @@ interface SnackbarState {
 const formatCurrency = (value: number) =>
     new Intl.NumberFormat("es-PE", { style: "currency", currency: "PEN", maximumFractionDigits: 2 }).format(value);
 
-/** Suma de stock solo de variantes activas (inventario disponible del producto). */
-const totalStockAcrossVariants = (row: Product): number =>
-    (row.variants ?? [])
-        .filter((v) => v.isActive)
-        .reduce((sum, v) => sum + (Number.isFinite(v.stock) ? v.stock : 0), 0);
-
-const activeVariantCount = (row: Product): number =>
-    row.variants.filter((v) => v.isActive).length;
+/** Stock disponible del producto. */
+const productStock = (row: Product): number =>
+    Number.isFinite(row.stock) ? row.stock : 0;
 
 function ProductMobileCard({
     product,
@@ -78,8 +73,7 @@ function ProductMobileCard({
 }) {
     const theme = useTheme();
     const accent = theme.palette.primary.main;
-    const stock = totalStockAcrossVariants(product);
-    const variants = activeVariantCount(product);
+    const stock = productStock(product);
     const stockColor = stock === 0 ? "error" : stock <= product.minStock ? "warning" : "success";
     const stockLabel = stock === 0 ? "SIN STOCK" : stock <= product.minStock ? `STOCK BAJO: ${stock}` : `DISPONIBLE: ${stock}`;
 
@@ -200,22 +194,6 @@ function ProductMobileCard({
                         "& .MuiChip-label": { px: 1.25, py: 0 },
                     }}
                 />
-                <Chip
-                    label={`VARIANTES: ${variants}`}
-                    size="small"
-                    variant="outlined"
-                    sx={{
-                        height: 26,
-                        borderRadius: 2,
-                        fontWeight: 700,
-                        fontSize: "0.65rem",
-                        letterSpacing: 0.3,
-                        boxShadow: "none",
-                        borderColor: "divider",
-                        color: "text.secondary",
-                        "& .MuiChip-label": { px: 1.25, py: 0 },
-                    }}
-                />
             </Box>
         </Paper>
     );
@@ -294,26 +272,12 @@ export default function Products() {
         { key: "name",         label: "Nombre",    width: 220 },
         { key: "categoryName", label: "Categoría", width: 140 },
         {
-            key: "variantsCount",
-            label: "Variantes",
-            width: 100,
-            align: "center",
-            render: (row) => (
-                <Chip
-                    label={activeVariantCount(row)}
-                    size="small"
-                    variant="outlined"
-                    sx={{ borderColor: "divider", color: "text.secondary", fontWeight: 700 }}
-                />
-            ),
-        },
-        {
             key: "totalStock",
             label: "Disponible",
             width: 120,
             align: "right",
             render: (row) => {
-                const stock = totalStockAcrossVariants(row);
+                const stock = productStock(row);
                 let stockColor: "success" | "warning" | "error" = "success";
                 let stockLabel = `${stock}`;
                 

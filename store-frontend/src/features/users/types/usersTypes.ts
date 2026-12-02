@@ -6,6 +6,11 @@ export interface User {
     role: string;
     permissions: string[];
     permissionsCount: number;
+    /** Sede del usuario; null = superadmin (todas las sedes). */
+    sedeId?: number | null;
+    sedeNombre?: string | null;
+    /** true = SUPERADMIN: ve y administra todas las sedes. */
+    superAdmin?: boolean;
     isActive: boolean;
     createdAt: string;
     updatedAt: string;
@@ -29,10 +34,14 @@ export interface UserCreate {
     email: string;
     password: string;
     roleId: number;
+    /** Obligatoria para el superadmin; un administrador de sede crea siempre en la suya. */
+    sedeId?: number;
 }
 
 export interface UserUpdate {
     name?: string;
     email?: string;
     roleId?: number;
+    /** Solo el superadmin puede cambiarla. */
+    sedeId?: number;
 }

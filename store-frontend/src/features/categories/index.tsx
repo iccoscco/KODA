@@ -169,12 +169,6 @@ function CategoryMobileCard({
                     sx={metricChipSx}
                 />
                 <Chip
-                    label={`VARIANTES: ${category.variantCount ?? 0}`}
-                    size="small"
-                    variant="filled"
-                    sx={metricChipSx}
-                />
-                <Chip
                     label={`STOCK: ${category.totalStock ?? 0}`}
                     size="small"
                     variant="filled"
@@ -243,13 +237,6 @@ export default function Categories() {
             width: 110,
             align: "center",
             render: (row) => row.productCount ?? 0,
-        },
-        {
-            key: "variantCount",
-            label: "Variantes",
-            width: 110,
-            align: "center",
-            render: (row) => row.variantCount ?? 0,
         },
         {
             key: "totalStock",

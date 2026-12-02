@@ -1,10 +1,9 @@
 'use client';
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import {
     Alert,
     Box,
-    Chip,
     CircularProgress,
     Dialog,
     DialogActions,
@@ -21,7 +20,7 @@ import useMediaQuery from "@mui/material/useMediaQuery";
 import { ProductService } from "../services/products.service";
 import { Product } from "../types/productsTypes";
 import { toMediaUrl } from "@/shared/utils/mediaUrl";
-import { ImageLightbox, VariantImageThumb } from "./variantImageUi";
+import { ImageLightbox, ProductImageThumb } from "./productImageUi";
 
 interface Props {
     open: boolean;
@@ -78,11 +77,6 @@ export default function ViewProduct({ open, productId, onClose }: Props) {
     useEffect(() => {
         if (!open) setImageLightbox(null);
     }, [open]);
-
-    const activeVariants = useMemo(
-        () => (product?.variants ?? []).filter((v) => v.isActive),
-        [product]
-    );
 
     /** Cierra sin dejar foco en un hijo del modal mientras MUI aplica aria-hidden al fondo. */
     const handleClose = () => {
@@ -155,64 +149,35 @@ export default function ViewProduct({ open, productId, onClose }: Props) {
                         <DetailTextRow label="Categoría" value={product.categoryName} />
                         <DetailTextRow label="Precio compra" value={currency(product.purchasePrice)} />
                         <DetailTextRow label="Precio venta" value={currency(product.salePrice)} />
+                        <DetailTextRow label="Stock" value={String(product.stock ?? 0)} />
                         <DetailTextRow label="Stock mínimo" value={String(product.minStock)} />
+                        {product.sku ? <DetailTextRow label="SKU" value={product.sku} /> : null}
                         <DetailTextRow label="Estado" value={product.isActive ? "Activo" : "Inactivo"} />
                         <Divider />
 
                         <Typography variant="subtitle2" fontWeight={700}>
-                            Variantes activas ({activeVariants.length})
+                            Imágenes ({(product.images ?? []).length})
                         </Typography>
 
-                        {activeVariants.length === 0 ? (
-                            <Alert severity="info">Este producto no tiene variantes activas.</Alert>
+                        {(product.images ?? []).length === 0 ? (
+                            <Alert severity="info">Este producto no tiene imágenes.</Alert>
                         ) : (
-                            <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
-                                {activeVariants.map((variant) => (
-                                    <Box
-                                        key={variant.id}
-                                        sx={{
-                                            p: { xs: 1.25, sm: 1.5 },
-                                            border: "1px solid",
-                                            borderColor: "divider",
-                                            borderRadius: 1.5,
-                                        }}
-                                    >
-                                        <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1, mb: 1 }}>
-                                            {variant.sku ? (
-                                                <Chip label={`SKU: ${variant.sku}`} size="small" sx={{ maxWidth: "100%" }} />
-                                            ) : null}
-                                            <Chip label={`Stock: ${variant.stock}`} size="small" />
-                                            <Chip
-                                                label={`Color: ${variant.colorName ?? "Sin color"}`}
-                                                size="small"
-                                                sx={{ maxWidth: "100%" }}
-                                            />
-                                            <Chip
-                                                label={`Talla: ${variant.sizeName ?? "Sin talla"}`}
-                                                size="small"
-                                                sx={{ maxWidth: "100%" }}
-                                            />
-                                        </Box>
-
-                                        <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1 }}>
-                                            {(variant.images ?? []).map((img) => {
-                                                const src = toMediaUrl(img.url);
-                                                const alt = `Variante ${variant.sku ?? variant.id} — imagen`;
-                                                return (
-                                                    <VariantImageThumb
-                                                        key={img.id}
-                                                        src={src}
-                                                        alt={alt}
-                                                        size={isSmallScreen ? 88 : 100}
-                                                        isMain={img.isMain}
-                                                        emphasized={img.isMain}
-                                                        onExpand={() => setImageLightbox({ src, alt })}
-                                                    />
-                                                );
-                                            })}
-                                        </Box>
-                                    </Box>
-                                ))}
+                            <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1 }}>
+                                {product.images.map((img) => {
+                                    const src = toMediaUrl(img.url);
+                                    const alt = `${product.name} — imagen`;
+                                    return (
+                                        <ProductImageThumb
+                                            key={img.id}
+                                            src={src}
+                                            alt={alt}
+                                            size={isSmallScreen ? 88 : 100}
+                                            isMain={img.isMain}
+                                            emphasized={img.isMain}
+                                            onExpand={() => setImageLightbox({ src, alt })}
+                                        />
+                                    );
+                                })}
                             </Box>
                         )}
                     </>

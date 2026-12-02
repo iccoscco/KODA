@@ -3,7 +3,6 @@ package com.yisus.store_backend.order.bootstrap;
 import com.yisus.store_backend.order.model.OrderItem;
 import com.yisus.store_backend.order.repository.OrderItemRepository;
 import com.yisus.store_backend.product.model.Product;
-import com.yisus.store_backend.product.model.ProductVariant;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.ApplicationArguments;
@@ -37,11 +36,8 @@ public class OrderItemPurchasePriceBackfill implements ApplicationRunner {
 
         int updated = 0;
         for (OrderItem item : items) {
-            ProductVariant variant = item.getProductVariant();
-            if (variant == null) {
-                continue;
-            }
-            BigDecimal purchasePrice = resolveEffectivePurchasePrice(variant);
+            Product product = item.getProduct();
+            BigDecimal purchasePrice = product != null ? product.getPurchasePrice() : null;
             if (purchasePrice == null) {
                 continue;
             }
@@ -54,13 +50,5 @@ public class OrderItemPurchasePriceBackfill implements ApplicationRunner {
         if (updated > 0) {
             log.info("Backfill de costo en order_items: {} línea(s) actualizada(s) (estimado)", updated);
         }
-    }
-
-    private BigDecimal resolveEffectivePurchasePrice(ProductVariant variant) {
-        if (variant.getPurchasePrice() != null) {
-            return variant.getPurchasePrice();
-        }
-        Product product = variant.getProduct();
-        return product != null ? product.getPurchasePrice() : null;
     }
 }

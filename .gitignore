@@ -1,0 +1,24 @@
+# Certificados y llaves: NUNCA al repositorio
+*.pem
+*.pfx
+*.p12
+*.key
+*.jks
+
+# Facturación electrónica: XML/CDR y datos locales
+sunat-files/
+store-backend/sunat-files/
+sunat-service/data/
+sunat-service/vendor/
+sunat-service/certs/*
+!sunat-service/certs/.gitkeep
+
+# Entorno
+.env
+*.env.local
+
+# Dependencias y builds
+node_modules/
+.next/
+tsconfig.tsbuildinfo
+next-env.d.ts

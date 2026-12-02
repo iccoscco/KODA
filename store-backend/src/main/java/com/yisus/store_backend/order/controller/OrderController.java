@@ -52,7 +52,7 @@ public class OrderController {
         @ApiResponse(responseCode = "201", description = "Order created successfully", 
             content = @Content(schema = @Schema(implementation = OrderDTO.class))),
         @ApiResponse(responseCode = "400", description = "Invalid input or insufficient stock"),
-        @ApiResponse(responseCode = "404", description = "User or product variant not found")
+        @ApiResponse(responseCode = "404", description = "User or product not found")
     })
     public ResponseEntity<OrderDTO> createOrder(@Valid @RequestBody OrderCreateDTO request) {
         OrderDTO order = orderService.createOrder(request);

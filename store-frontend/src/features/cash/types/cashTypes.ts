@@ -10,6 +10,10 @@ export interface CashRegisterRow {
     id: number;
     name: string;
     balance: number;
+    /** Series SUNAT de la caja (punto de emisión). */
+    serieBoleta?: string | null;
+    serieFactura?: string | null;
+    serieRecibo?: string | null;
     updatedAt: string;
 }
 

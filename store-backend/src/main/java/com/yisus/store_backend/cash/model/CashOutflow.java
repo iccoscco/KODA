@@ -1,5 +1,6 @@
 package com.yisus.store_backend.cash.model;
 
+import org.hibernate.annotations.Filter;
 import com.yisus.store_backend.order.model.Order;
 import jakarta.persistence.*;
 import lombok.AllArgsConstructor;
@@ -17,6 +18,7 @@ import java.time.LocalDateTime;
 @Builder
 @NoArgsConstructor
 @AllArgsConstructor
+@Filter(name = com.yisus.store_backend.sede.model.Sede.FILTER, condition = "(:sedeId = -1 OR cash_session_id IN (SELECT co.id FROM cash_openings co JOIN cash_register r ON r.id = co.cash_register_id WHERE r.sede_id = :sedeId))")
 public class CashOutflow {
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)

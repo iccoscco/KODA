@@ -1,4 +1,4 @@
-import { ProductsVariant } from "./productsVariantTypes";
+import { ProductImage } from "./productsImageTypes";
 
 export interface Product {
     id: number;
@@ -13,10 +13,12 @@ export interface Product {
     categoryId: number;
     categoryName: string;
     minStock: number;
+    stock: number;
+    sku?: string | null;
     isActive: boolean;
     createdAt: string;
     updatedAt: string;
-    variants: ProductsVariant[];
+    images: ProductImage[];
 }
 
 export interface CreateProduct {
@@ -25,6 +27,8 @@ export interface CreateProduct {
     salePrice: number;
     categoryId: number;
     minStock: number;
+    stock: number;
+    sku?: string;
 }
 
 export interface UpdateProduct {
@@ -34,6 +38,8 @@ export interface UpdateProduct {
     isFeatured: boolean;
     categoryId: number;
     minStock: number;
+    stock?: number;
+    sku?: string;
 }
 
 export interface PaginatedResponse<T> {
@@ -51,8 +57,7 @@ export interface Params {
 
 export interface StockMovement {
     id: number;
-    productVariantId: number;
-    variantLabel: string;
+    productId: number;
     quantity: number;
     type: "INPUT" | "OUTPUT";
     reason: string;

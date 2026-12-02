@@ -29,5 +29,7 @@ public class ProductDTO {
     private Boolean isActive;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
-    private List<ProductVariantDTO> variants;  // ← CAMBIADO: ahora incluye variantes con imágenes
+    private Integer stock;
+    private String sku;
+    private List<ProductImageDTO> images;
 }

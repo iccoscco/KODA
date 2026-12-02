@@ -50,7 +50,7 @@ public class DashboardController {
 
     @GetMapping("/low-stock")
     @PreAuthorize("hasAuthority('dashboard.read')")
-    @Operation(summary = "Variantes con stock igual o menor a 5 unidades")
+    @Operation(summary = "Productos con stock igual o menor a su stock mínimo")
     public ResponseEntity<List<LowStockAlertDTO>> getLowStock() {
         return ResponseEntity.ok(dashboardService.getLowStockAlerts());
     }
