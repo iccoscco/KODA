@@ -115,10 +115,20 @@ public class CloudSyncService {
             }
             active.forEach(n -> n.setIsActive(false));
             nodes.saveAll(active);
-            if (jdbc.queryForObject("SELECT count(*) FROM cash_openings WHERE cash_register_id = ? AND is_active = true",
-                    Long.class, cr.getId()) > 0) {
-                throw new IllegalStateException("Cierra la caja \"" + cr.getName()
-                        + "\" en el sistema web antes de vincularla a este equipo.");
+            List<Long> open = jdbc.queryForList(
+                    "SELECT id FROM cash_openings WHERE cash_register_id = ? AND is_active = true", Long.class, cr.getId());
+            for (Long sessionId : open) {
+                if (sessionId < SyncTables.ID_RANGE) {
+                    // Abierta desde la web: que la cierren ahí (con su arqueo).
+                    throw new IllegalStateException("Cierra la caja \"" + cr.getName()
+                            + "\" en el sistema web antes de vincularla a este equipo.");
+                }
+                // Abierta por un equipo anterior (reemplazado o dañado): no se puede cerrar desde él.
+                // Se cierra sin arqueo para que el nuevo equipo pueda abrir su propia sesión.
+                jdbc.update("UPDATE cash_openings SET is_active = false, closed_at = ? WHERE id = ?",
+                        java.sql.Timestamp.valueOf(LocalDateTime.now()), sessionId);
+                log.warn("Sesión de caja {} del equipo anterior cerrada sin arqueo al vincular la caja {}",
+                        sessionId, cr.getId());
             }
             return nodes.save(SyncNode.builder()
                     .sedeId(cr.getSede().getId())

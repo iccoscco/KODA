@@ -1,0 +1,56 @@
+{
+  "name": "koda-caja",
+  "productName": "KODA Caja",
+  "version": "1.0.0",
+  "description": "Caja KODA instalada: vende sin internet y sincroniza con la nube",
+  "main": "main.js",
+  "private": true,
+  "scripts": {
+    "prepare-resources": "node scripts/build.mjs",
+    "start": "electron .",
+    "dist": "node scripts/build.mjs && electron-builder --win nsis"
+  },
+  "dependencies": {
+    "electron-updater": "^6.6.2"
+  },
+  "devDependencies": {
+    "electron": "^45.6.0",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "pe.koda.caja",
+    "productName": "KODA Caja",
+    "copyright": "KODA",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.js",
+      "splash.html",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "build-resources/jre",
+        "to": "jre"
+      },
+      {
+        "from": "build-resources/backend",
+        "to": "backend"
+      }
+    ],
+    "win": {
+      "target": "nsis"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "KODA Caja",
+      "deleteAppDataOnUninstall": false
+    },
+    "afterPack": "scripts/afterPack.cjs"
+  }
+}

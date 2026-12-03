@@ -4,7 +4,7 @@ import { NextRequest, NextResponse } from "next/server";
 const AUTH_ENTRY_PATHS = ["/login", "/register"];
 
 /** Rutas accesibles sin token (login, registro, páginas informativas). */
-const PUBLIC_PATHS = [...AUTH_ENTRY_PATHS, "/coming-soon"];
+const PUBLIC_PATHS = [...AUTH_ENTRY_PATHS, "/coming-soon", "/setup"];
 
 /** Cookie httpOnly que el backend define en Path=/ (misma sesión que JWT en /api). */
 const SESSION_COOKIE = "auth_session";

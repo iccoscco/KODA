@@ -3,6 +3,7 @@
 import { Box, useTheme } from "@mui/material";
 import ThemeToggle from "@/shared/components/themeToggle";
 import AuthPublicEntryCleanup from "@/features/auth/components/AuthPublicEntryCleanup";
+import EdgeSetupRedirect from "@/features/edge/components/EdgeSetupRedirect";
 import LoginForm from "@/features/auth/login/components/loginForm";
 import { useStoreConfigStore } from "@/store/storeConfig.store";
 import { toMediaUrl } from "@/shared/utils/mediaUrl";
@@ -24,6 +25,7 @@ export default function Login() {
             }}
         >
             <AuthPublicEntryCleanup />
+            <EdgeSetupRedirect />
             <ThemeToggle floating />
 
             <Box
