@@ -13,6 +13,8 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Component;
 
 @Component
+// En la caja instalada (perfil edge) los datos maestros llegan de la nube por sincronización.
+@org.springframework.context.annotation.Profile("!edge")
 @Slf4j
 @RequiredArgsConstructor
 public class DataInitializer implements CommandLineRunner {

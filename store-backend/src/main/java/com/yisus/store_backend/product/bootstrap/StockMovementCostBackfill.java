@@ -16,6 +16,8 @@ import java.math.BigDecimal;
 import java.util.List;
 
 @Component
+// En la caja instalada (perfil edge) los datos maestros llegan de la nube por sincronización.
+@org.springframework.context.annotation.Profile("!edge")
 @Order(21)
 @RequiredArgsConstructor
 @Slf4j

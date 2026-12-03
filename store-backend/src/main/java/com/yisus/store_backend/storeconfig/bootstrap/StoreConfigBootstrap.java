@@ -15,6 +15,8 @@ import org.springframework.transaction.annotation.Transactional;
  * Se ejecuta después de DataInitializer (order 5 implícito) y CashBootstraps.
  */
 @Component
+// En la caja instalada (perfil edge) los datos maestros llegan de la nube por sincronización.
+@org.springframework.context.annotation.Profile("!edge")
 @Order(20)
 @RequiredArgsConstructor
 @Slf4j

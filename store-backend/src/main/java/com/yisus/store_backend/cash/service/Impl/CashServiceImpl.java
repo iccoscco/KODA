@@ -28,6 +28,8 @@ import lombok.extern.slf4j.Slf4j;
 public class CashServiceImpl implements CashService {
     
     private final CashRegisterRepository cashRegisterRepository;
+    
+    private final com.yisus.store_backend.sync.CashRegisterBindingGuard bindingGuard;
     private final CashInflowRepository cashInflowRepository;
     private final CashOutflowRepository cashOutflowRepository;
     private final OutflowReasonRepository outflowReasonRepository;
@@ -175,6 +177,7 @@ public class CashServiceImpl implements CashService {
     @Transactional
     public CashOutflowDTO createOutflow(CashOutflowCreateDTO dto) {
         Long registerId = dto.getCashRegisterId();
+        bindingGuard.assertWebMayOperate(registerId);
         CashRegister register = cashRegisterRepository.findById(registerId)
                 .orElseThrow(() -> new RuntimeException("Caja no encontrada"));
         BigDecimal currentBalance = register.getBalance();
@@ -250,6 +253,7 @@ public class CashServiceImpl implements CashService {
                 .orElseThrow(() -> new RuntimeException("Cash outflow not found"));
         
         Long registerId = resolveRegisterIdForOutflow(outflow);
+        bindingGuard.assertWebMayOperate(registerId);
         updateCashRegisterBalance(registerId, outflow.getAmount(), true);
 
         cashOutflowRepository.deleteById(id);

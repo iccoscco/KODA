@@ -13,6 +13,8 @@ import org.springframework.stereotype.Component;
  * clientes (idempotente: solo inserta los que faltan, con el nombre de su compra más reciente).
  */
 @Component
+// En la caja instalada (perfil edge) los datos maestros llegan de la nube por sincronización.
+@org.springframework.context.annotation.Profile("!edge")
 @Order(30)
 @RequiredArgsConstructor
 @Slf4j

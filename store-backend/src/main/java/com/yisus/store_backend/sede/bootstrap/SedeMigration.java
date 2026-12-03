@@ -23,6 +23,8 @@ import java.util.List;
  * </ol>
  */
 @Component
+// En la caja instalada (perfil edge) los datos maestros llegan de la nube por sincronización.
+@org.springframework.context.annotation.Profile("!edge")
 @Order(1)
 @RequiredArgsConstructor
 @Slf4j

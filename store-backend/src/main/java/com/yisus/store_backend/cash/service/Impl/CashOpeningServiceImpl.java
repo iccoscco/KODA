@@ -33,10 +33,12 @@ public class CashOpeningServiceImpl implements CashOpeningService {
     private final CashRegisterRepository cashRegisterRepository;
     private final CashInflowRepository cashInflowRepository;
     private final CashOutflowRepository cashOutflowRepository;
+    private final com.yisus.store_backend.sync.CashRegisterBindingGuard bindingGuard;
 
     @Override
     @Transactional
     public CashStatusResponseDTO openCashRegister(CashOpenRequestDTO dto) {
+        bindingGuard.assertWebMayOperate(dto.getCashRegisterId());
         CashRegister register = cashRegisterRepository.findById(dto.getCashRegisterId())
                 .orElseThrow(() -> new RuntimeException("Caja no encontrada"));
 
@@ -74,6 +76,7 @@ public class CashOpeningServiceImpl implements CashOpeningService {
     @Override
     @Transactional
     public CashCloseResponseDTO closeCashRegister(CashCloseRequestDTO dto) {
+        bindingGuard.assertWebMayOperate(dto.getCashRegisterId());
         CashOpening opening = cashOpeningRepository.findByCashRegisterIdAndIsActiveTrue(dto.getCashRegisterId())
                 .orElseThrow(() -> new RuntimeException("No hay sesión abierta en esta caja."));
 
@@ -172,9 +175,9 @@ public class CashOpeningServiceImpl implements CashOpeningService {
                 openedToEndExclusive,
                 applyOrderFilter,
                 filterCustomer,
-                cust,
+                "%" + cust + "%",
                 filterSeller,
-                sell,
+                "%" + sell + "%",
                 unsorted
         ).map(this::toHistoryDTO);
     }

@@ -58,6 +58,14 @@ public class OrderServiceImpl implements OrderService {
     private final StockMovementService stockMovementService;
     private final ComprobanteService comprobanteService;
     private final com.yisus.store_backend.sede.context.SedeContext sedeContext;
+    private final com.yisus.store_backend.sync.CashRegisterBindingGuard bindingGuard;
+
+    /**
+     * En la caja instalada (edge) se permite vender aunque el stock local no alcance: sin internet
+     * no ve lo vendido en otra caja y la mercadería está físicamente en la tienda. La nube consolida.
+     */
+    @org.springframework.beans.factory.annotation.Value("${app.stock.allow-negative:false}")
+    private boolean allowNegativeStock;
     
     @Override
     @Transactional
@@ -67,6 +75,7 @@ public class OrderServiceImpl implements OrderService {
                 .orElseThrow(() -> new RuntimeException("User not found"));
         
         CashRegister cashRegister = resolveCashRegisterForNewOrder(dto.getCashRegisterId());
+        bindingGuard.assertWebMayOperate(cashRegister.getId());
 
         // Crear orden - Punto de Venta: automáticamente marcada como PAGADA
         com.yisus.store_backend.sede.model.Sede sede = sedeContext.requireSede();
@@ -91,7 +100,7 @@ public class OrderServiceImpl implements OrderService {
                     .orElseThrow(() -> new RuntimeException("Product not found"));
 
             // Validar stock
-            if (product.getStock() < itemDto.getQuantity()) {
+            if (!allowNegativeStock && product.getStock() < itemDto.getQuantity()) {
                 throw new RuntimeException("Insufficient stock for product: " + product.getName());
             }
 
@@ -219,6 +228,9 @@ public class OrderServiceImpl implements OrderService {
     public OrderDTO updateOrderStatus(Long id, Order.OrderStatus status) {
         Order order = orderRepository.findById(id)
                 .orElseThrow(() -> new RuntimeException("Order not found"));
+        if (order.getCashRegister() != null) {
+            bindingGuard.assertWebMayOperate(order.getCashRegister().getId());
+        }
         
         // Validar transiciones de estado
         validateStatusTransition(order.getStatus(), status);

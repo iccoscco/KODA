@@ -47,6 +47,9 @@ public class SecurityConfig {
                         .requestMatchers("/swagger-ui/**", "/v3/api-docs/**").permitAll()
                         .requestMatchers("/", "/error", "/favicon.ico").permitAll()
                         .requestMatchers("/uploads/**").permitAll()
+                        // Cajas instaladas: /sync se autentica con el token de la caja (o credenciales
+                        // de admin al vincular); /edge solo existe en la caja y escucha en 127.0.0.1.
+                        .requestMatchers("/sync/**", "/edge/**").permitAll()
                         // SSE: autenticado mediante ticket efímero, no con JWT en cabecera
                         .requestMatchers("/notifications/stream").permitAll()
                         .anyRequest().authenticated()

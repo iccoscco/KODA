@@ -19,6 +19,8 @@ import java.util.List;
  * Se marca purchase_price_estimated=true para distinguirlos de ventas nuevas.
  */
 @Component
+// En la caja instalada (perfil edge) los datos maestros llegan de la nube por sincronización.
+@org.springframework.context.annotation.Profile("!edge")
 @Order(20)
 @RequiredArgsConstructor
 @Slf4j

@@ -36,6 +36,13 @@ public class SunatEmissionService {
     private final SunatFileStore files;
     private final TransactionTemplate tx;
 
+    /**
+     * En la caja instalada (perfil edge) no se habla con SUNAT: el comprobante queda
+     * pendiente y lo envía la nube cuando la venta llega por sincronización.
+     */
+    @org.springframework.beans.factory.annotation.Value("${sunat.dispatch-enabled:true}")
+    private boolean dispatchEnabled = true;
+
     /** Evita enviar dos veces el mismo comprobante si coinciden evento y reintento. */
     private final Set<Long> inFlight = ConcurrentHashMap.newKeySet();
 
@@ -56,12 +63,14 @@ public class SunatEmissionService {
     @Async
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     public void onFacturaCreated(FacturaCreatedEvent event) {
+        if (!dispatchEnabled) return;
         emitirFactura(event.comprobanteId());
     }
 
     @Async
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     public void onAnulacionRequested(AnulacionRequestedEvent event) {
+        if (!dispatchEnabled) return;
         solicitarAnulacion(event.comprobanteId());
     }
 

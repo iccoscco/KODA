@@ -13,6 +13,8 @@ import org.springframework.stereotype.Component;
  * Hibernate ddl-auto falla al agregar boolean NOT NULL sobre datos previos.
  */
 @Component
+// En la caja instalada (perfil edge) los datos maestros llegan de la nube por sincronización.
+@org.springframework.context.annotation.Profile("!edge")
 @Order(19)
 @RequiredArgsConstructor
 @Slf4j

@@ -57,9 +57,9 @@ public interface CashOpeningRepository extends JpaRepository<CashOpening, Long> 
                           INNER JOIN users u ON u.id = o.user_id
                           WHERE ci.cash_session_id = co.id
                             AND (NOT COALESCE(:filterCustomer, false)
-                                 OR lower(coalesce(sa.full_name, '')) LIKE lower(concat(chr(37), cast(:customerPattern as text), chr(37))))
+                                 OR lower(coalesce(sa.full_name, '')) LIKE lower(cast(:customerPattern as text)))
                             AND (NOT COALESCE(:filterSeller, false)
-                                 OR lower(coalesce(u.name, '')) LIKE lower(concat(chr(37), cast(:sellerPattern as text), chr(37))))
+                                 OR lower(coalesce(u.name, '')) LIKE lower(cast(:sellerPattern as text)))
                         )
                       )
                     ORDER BY co.opened_at DESC
@@ -82,9 +82,9 @@ public interface CashOpeningRepository extends JpaRepository<CashOpening, Long> 
                           INNER JOIN users u ON u.id = o.user_id
                           WHERE ci.cash_session_id = co.id
                             AND (NOT COALESCE(:filterCustomer, false)
-                                 OR lower(coalesce(sa.full_name, '')) LIKE lower(concat(chr(37), cast(:customerPattern as text), chr(37))))
+                                 OR lower(coalesce(sa.full_name, '')) LIKE lower(cast(:customerPattern as text)))
                             AND (NOT COALESCE(:filterSeller, false)
-                                 OR lower(coalesce(u.name, '')) LIKE lower(concat(chr(37), cast(:sellerPattern as text), chr(37))))
+                                 OR lower(coalesce(u.name, '')) LIKE lower(cast(:sellerPattern as text)))
                         )
                       )
                     """,

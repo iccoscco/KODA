@@ -16,6 +16,8 @@ import org.springframework.transaction.annotation.Transactional;
  * También renombra el motivo legado en inglés usado por reembolsos automáticos.
  */
 @Component
+// En la caja instalada (perfil edge) los datos maestros llegan de la nube por sincronización.
+@org.springframework.context.annotation.Profile("!edge")
 @Order(15)
 @RequiredArgsConstructor
 @Slf4j

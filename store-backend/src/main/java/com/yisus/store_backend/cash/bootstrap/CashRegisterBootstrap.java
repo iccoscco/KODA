@@ -18,6 +18,8 @@ import java.util.List;
  * Garantiza al menos una caja y enlaza sesiones antiguas sin {@code cash_register_id}.
  */
 @Component
+// En la caja instalada (perfil edge) los datos maestros llegan de la nube por sincronización.
+@org.springframework.context.annotation.Profile("!edge")
 @Order(10)
 @RequiredArgsConstructor
 public class CashRegisterBootstrap implements ApplicationRunner {

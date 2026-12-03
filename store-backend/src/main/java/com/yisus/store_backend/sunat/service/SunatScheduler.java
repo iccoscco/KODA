@@ -8,6 +8,8 @@ import org.springframework.stereotype.Component;
 
 /** Tareas periódicas de facturación electrónica (todas en hora de Lima). */
 @Component
+// En la caja instalada (perfil edge) el resumen diario y el seguimiento los hace la nube.
+@org.springframework.context.annotation.Profile("!edge")
 @RequiredArgsConstructor
 @Slf4j
 public class SunatScheduler {
