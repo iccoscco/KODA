@@ -22,10 +22,17 @@ spring:
         synchronous: FULL
         busy_timeout: 15000
         foreign_keys: true
+  # Esquema versionado: db/edge/V<n>__*.sql. Una base creada antes de Flyway se toma como V1.
+  flyway:
+    enabled: true
+    locations: classpath:db/edge
+    baseline-on-migrate: true
+    baseline-version: 1
   jpa:
     database-platform: org.hibernate.community.dialect.SQLiteDialect
     hibernate:
-      ddl-auto: ${KODA_DDL_AUTO:update}
+      # El esquema lo crea Flyway; Hibernate no lo toca. EdgeSchemaMigrationTest comprueba que coincidan.
+      ddl-auto: ${KODA_DDL_AUTO:none}
     show-sql: false
     properties:
       hibernate:

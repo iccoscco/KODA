@@ -199,7 +199,20 @@ function checkForUpdates() {
     if (!app.isPackaged) return;
     try {
         const { autoUpdater } = require("electron-updater");
-        autoUpdater.checkForUpdatesAndNotify().catch(() => { /* sin servidor de actualizaciones configurado */ });
+        // Baja la versión nueva en segundo plano y la instala al cerrar la app (no interrumpe ventas).
+        autoUpdater.autoInstallOnAppQuit = true;
+        const log = logStream("updater.log");
+        const line = (lvl) => (m) => log.write(`${new Date().toISOString()} ${lvl} ${m}
+`);
+        autoUpdater.logger = { info: line("INFO"), warn: line("WARN"), error: line("ERROR"), debug: () => {} };
+        autoUpdater.on("update-downloaded", (info) => {
+            if (mainWindow) {
+                mainWindow.setTitle(`KODA Caja — versión ${info.version} lista: se instalará al cerrar`);
+            }
+        });
+        autoUpdater.checkForUpdates().catch(() => { /* sin internet o sin servidor de actualizaciones */ });
+        // Revisa de nuevo cada 6 horas (la caja puede quedar abierta días).
+        setInterval(() => autoUpdater.checkForUpdates().catch(() => {}), 6 * 60 * 60 * 1000);
     } catch {
         /* electron-updater no disponible */
     }

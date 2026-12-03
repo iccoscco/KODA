@@ -31,13 +31,40 @@ Requisitos: Maven, Node 22 y un **JDK 21** (para jlink).
 cd store-desktop
 npm install
 $env:KODA_JDK = "C:\ruta\al\jdk-21"
+$env:KODA_UPDATE_URL = "https://mitienda.com/api/updates"   # opcional: actualización automática
 npm run dist
 ```
 
-Resultado: `dist\KODA Caja Setup <versión>.exe`.
+Resultado en `dist\`: `KODA Caja Setup <versión>.exe`, su `.blockmap` y `latest.yml`.
 
 `npm run prepare-resources` solo arma `build-resources/` (opciones: `--skip-backend`,
-`--skip-frontend`, `--skip-jre`). `npm start` abre la app sin empaquetar, usando `build-resources/`.
+`--skip-frontend`, `--skip-jre`); `npm run package` solo genera el instalador;
+`npm start` abre la app sin empaquetar, usando `build-resources/`.
+
+## Publicar una versión nueva (actualización automática)
+
+Las cajas instaladas con `KODA_UPDATE_URL` buscan versiones al abrirse y cada 6 horas, las
+descargan en segundo plano y las instalan **al cerrar la app** (no interrumpen la venta).
+
+1. Subir `"version"` en `package.json` (p. ej. 1.0.0 → 1.0.1).
+2. `npm run dist` con el mismo `KODA_UPDATE_URL`.
+3. Copiar `latest.yml`, `KODA Caja Setup 1.0.1.exe` y `KODA Caja Setup 1.0.1.exe.blockmap` a la
+   carpeta de actualizaciones del servidor (`./desktop-updates` junto al `docker-compose.yml`;
+   el backend la sirve en `/api/updates/`). Conservar los `.blockmap` de versiones anteriores
+   permite que las cajas bajen solo la diferencia.
+
+Registro en cada caja: `%APPDATA%\KODA Caja\data\logs\updater.log`.
+
+## Cambios en la base de datos de la caja
+
+El SQLite de la caja usa migraciones Flyway en `store-backend/src/main/resources/db/edge/`.
+**Todo cambio en una entidad JPA necesita su `V<n>__descripcion.sql` para SQLite**, además del
+cambio en la nube. El test `EdgeSchemaMigrationTest` falla y dice qué tabla o columna falta:
+
+```powershell
+cd store-backend
+mvn test -Dtest=EdgeSchemaMigrationTest
+```
 
 ## Primer uso en la tienda
 
@@ -64,8 +91,8 @@ porque el equipo es dueño de sus correlativos y de su saldo.
 
 ## Pendiente
 
-- Firma de código del instalador (sin certificado, Windows SmartScreen muestra un aviso).
-- Servidor de actualizaciones: `electron-updater` ya está integrado; falta configurar
-  `build.publish` (p. ej. un servidor `generic`) para que las cajas se actualicen solas.
-- Ícono propio de la app.
-- Las imágenes de productos no se descargan a la caja (solo los datos).
+- Firma de código: requiere un certificado de firma (OV o EV) a nombre de la empresa. Sin él,
+  Windows SmartScreen muestra "Windows protegió su PC" al instalar (Más información →
+  Ejecutar de todas formas). Con el certificado se define `CSC_LINK` y `CSC_KEY_PASSWORD`
+  antes de `npm run dist` y electron-builder firma solo.
+- Ícono: `build/icon.png` es provisional; reemplazarlo por el logo (PNG de 512×512).

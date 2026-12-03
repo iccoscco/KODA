@@ -19,6 +19,10 @@ spring:
     password: ${DB_PASSWORD:password}
     driver-class-name: org.postgresql.Driver
 
+  # Flyway solo se usa en la caja instalada (perfil edge, db/edge). La nube sigue con ddl-auto.
+  flyway:
+    enabled: false
+
   jpa:
     hibernate:
       ddl-auto: update
@@ -50,6 +54,8 @@ jwt:
 
 # Orígenes CORS (URL del frontend). Por defecto solo local; en prod definir CORS_ALLOWED_ORIGINS (coma-separado).
 app:
+  # Carpeta con las versiones de la app KODA Caja (latest.yml + instalador), servida en /api/updates/.
+  updates-dir: ${UPDATES_DIR:updates}
   cors:
     allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:3000}
   auth:

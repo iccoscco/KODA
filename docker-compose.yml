@@ -41,11 +41,14 @@ services:
       SUNAT_SERVICE_URL: http://sunat-service:9090
       SUNAT_SERVICE_TOKEN: ${SUNAT_SERVICE_TOKEN:-dev-token-cambiar}
       SUNAT_FILES_DIR: /app/sunat-files
+      UPDATES_DIR: /app/updates
       # Buscador de DNI/RUC: definir PERUAPI_KEY en .env (vacío = solo búsqueda local)
       PERUAPI_KEY: ${PERUAPI_KEY:-}
       PERUAPI_BASE_URL: ${PERUAPI_BASE_URL:-https://peruapi.com/api}
     volumes:
       - ./store-backend/uploads:/app/uploads
+      # Versiones de la app KODA Caja para la actualización automática de las cajas.
+      - ./desktop-updates:/app/updates
       # XML y CDR de SUNAT: carpeta privada, nunca se sirve por HTTP.
       - sunat_files:/app/sunat-files
     expose:

@@ -65,17 +65,20 @@ public class EdgeSyncService {
     private final ReentrantLock cycleLock = new ReentrantLock();
 
     private final long pullIntervalMs;
+    private final java.nio.file.Path uploadDir;
     private volatile boolean online;
     private volatile Instant lastPullAttempt = Instant.EPOCH;
 
     public EdgeSyncService(JdbcTemplate jdbc,
                            PlatformTransactionManager txManager,
-                           @Value("${koda.sync.pull-interval-ms:60000}") long pullIntervalMs) {
+                           @Value("${koda.sync.pull-interval-ms:60000}") long pullIntervalMs,
+                           @Value("${file.upload-dir:uploads}") String uploadDir) {
         this.jdbc = jdbc;
         this.codec = new RowCodec(jdbc, true);
         this.store = new EdgeLocalStore(jdbc);
         this.tx = new TransactionTemplate(txManager);
         this.pullIntervalMs = pullIntervalMs;
+        this.uploadDir = java.nio.file.Path.of(uploadDir).toAbsolutePath().normalize();
     }
 
     /** Al arrancar (con el esquema de Hibernate ya creado/actualizado). */
@@ -231,6 +234,52 @@ public class EdgeSyncService {
             }
         });
         store.put(EdgeLocalStore.K_LAST_PULL_AT, Instant.now().toString());
+        downloadMissingMedia(snap.tables());
+    }
+
+    /**
+     * Baja las imágenes (fotos de productos, logo, avatares) que la caja aún no tiene.
+     * El logo también se usa al imprimir el comprobante. Si una falla, se reintenta en el próximo pull.
+     */
+    private void downloadMissingMedia(Map<String, List<Map<String, Object>>> tables) {
+        Set<String> urls = new java.util.LinkedHashSet<>();
+        collect(tables.get("product_images"), "url", urls);
+        collect(tables.get("store_config"), "logo_url", urls);
+        collect(tables.get("users"), "avatar_url", urls);
+        String cloud = store.get(EdgeLocalStore.K_CLOUD_URL).orElseThrow();
+        for (String url : urls) {
+            java.nio.file.Path target = uploadDir.resolve(url.substring("/uploads/".length())).normalize();
+            if (!target.startsWith(uploadDir) || java.nio.file.Files.exists(target)) {
+                continue;
+            }
+            try {
+                HttpResponse<byte[]> res = http.send(HttpRequest.newBuilder(URI.create(cloud + url))
+                        .timeout(Duration.ofSeconds(30)).GET().build(), HttpResponse.BodyHandlers.ofByteArray());
+                if (res.statusCode() != 200) {
+                    log.debug("Imagen {} no disponible en la nube ({})", url, res.statusCode());
+                    continue;
+                }
+                java.nio.file.Files.createDirectories(target.getParent());
+                java.nio.file.Path tmp = target.resolveSibling(target.getFileName() + ".part");
+                java.nio.file.Files.write(tmp, res.body());
+                java.nio.file.Files.move(tmp, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            } catch (IOException e) {
+                log.debug("No se pudo bajar la imagen {}: {}", url, e.getMessage());
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+        }
+    }
+
+    private static void collect(List<Map<String, Object>> rows, String column, Set<String> out) {
+        if (rows == null) return;
+        for (Map<String, Object> r : rows) {
+            Object v = r.get(column);
+            if (v instanceof String u && u.startsWith("/uploads/") && !u.contains("..")) {
+                out.add(u);
+            }
+        }
     }
 
     private void applySnapshot(Map<String, List<Map<String, Object>>> tables, long ownRegister) {

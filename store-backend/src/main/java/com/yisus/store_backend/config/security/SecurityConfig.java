@@ -50,6 +50,8 @@ public class SecurityConfig {
                         // Cajas instaladas: /sync se autentica con el token de la caja (o credenciales
                         // de admin al vincular); /edge solo existe en la caja y escucha en 127.0.0.1.
                         .requestMatchers("/sync/**", "/edge/**").permitAll()
+                        // Instaladores de la app KODA Caja (actualización automática).
+                        .requestMatchers("/updates/**").permitAll()
                         // SSE: autenticado mediante ticket efímero, no con JWT en cabecera
                         .requestMatchers("/notifications/stream").permitAll()
                         .anyRequest().authenticated()
